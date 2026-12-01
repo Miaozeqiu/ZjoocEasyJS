@@ -8,12 +8,6 @@ const CHAPTER_SERVICES = [
     '/jxxt/api/course/courseStudent/v2/getStudentCourseChapters'
 ];
 
-function checkStreamByAcceptHeader(init) {
-    if (!init?.headers) return false;
-    const headers = new Headers(init.headers);
-    return headers.get('Accept') === 'text/event-stream';
-}
-
 async function handleXhrLoad() {
     const fullUrl = this._zeUrl;
     if (!fullUrl) return;
@@ -107,20 +101,18 @@ export function installNetworkHooks() {
     };
 
     const originalFetch = window.fetch;
-    window.fetch = async function (input, init) {
-        if (checkStreamByAcceptHeader(init)) {
-            return originalFetch(input, init);
-        }
-        const response = await originalFetch(input, init);
-        try {
+    window.fetch = function () {
+        const responsePromise = originalFetch.apply(this, arguments);
+        responsePromise.then(async response => {
+            const contentType = response.headers.get('content-type') ?? '';
+            if (!/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|\s*$)/i.test(contentType)) return;
+
             const data = await response.clone().json();
             if (data?.data?.paperSubjectList) {
                 console.log('paperSubjectList:', data.data.paperSubjectList);
                 runtime.cachedPaperSubjectList = data.data.paperSubjectList;
             }
-            return response;
-        } catch (e) {
-            return response;
-        }
+        }).catch(() => {});
+        return responsePromise;
     };
 }

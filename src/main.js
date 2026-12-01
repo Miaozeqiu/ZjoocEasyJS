@@ -3,10 +3,9 @@ import { runtime } from './core/runtime.js';
 import { getCurrentCourseChapters } from './core/chapterCache.js';
 import styles from './styles.css';
 import { imageData } from './assets/imageBase64.js';
-import { displayRightAnswers, toggleAnswers, refreshAnswersForNewPage } from './features/answers/display.js';
-import createFloatingImageWorld from './features/decoration/floatPic.js';
+import { toggleAnswers, refreshAnswersForNewPage, hasQuestionPage, canAutoAnswer, syncAnswerButtons } from './features/answers/display.js';
 import fixBlankPage from './platform/zjooc/fixBlankPage.js';
-import { autoPlay, stopAutoPlay } from './features/autoplay/autoPlay.js';
+import { autoPlay, stopAutoPlay, isOnChapterPage } from './features/autoplay/autoPlay.js';
 import { createButton, toggleButtonState } from './components/button.js';
 import loadFont from './ui/loadFont.js';
 import { showConfirmDialog } from './ui/dialog.js';
@@ -16,30 +15,40 @@ import { createIcon, icons } from './ui/icons.js';
 import { createLinkIcon } from './assets/linkIcons.js';
 import { createUserAvatar, syncUserAvatar } from './ui/userAvatar.js';
 import autoPlayZJLLL, { stopAutoPlayZJLLL } from './platform/zjlll/autoPlay.js';
-import { initializeEditorSync } from './features/editor/pasteUnlock.js';
+import { hasEditorToUnlock, initializeEditorSync } from './features/editor/pasteUnlock.js';
 import { installNetworkHooks } from './features/intercept/network.js';
 import { installHistoryHooks } from './features/intercept/history.js';
 import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
+import { initializeLoginCaptcha, isZjoocLoginPage } from './platform/zjooc/loginCaptcha.js';
 (function () {
+    const isLoginPage = isZjoocLoginPage(window.location);
+    if (document.getElementById('scriptWindow-root')) {
+        return;
+    }
+
+    if (window.top != window) {
+        console.log('当前脚本在iframe中执行，窗口不渲染');
+        return;
+    }
+
+    const style = document.createElement('style');
+    style.type = 'text/css';
+    style.textContent = styles;
+    document.head.appendChild(style);
 
     if (checkIfZJLLL()) {
         return;
     }
 
-    loadFont('SmileySans-Oblique', 'https://fastly.jsdelivr.net/gh/Miaozeqiu/fontRepository/SmileySans-Oblique.ttf.ec5470fd.woff2').then(success => {
-        if (success) {
-            document.body.style.fontFamily = 'SmileySans-Oblique, sans-serif';
-        }
-    });
+    if (!isLoginPage) {
+        loadFont('SmileySans-Oblique', 'https://fastly.jsdelivr.net/gh/Miaozeqiu/fontRepository/SmileySans-Oblique.ttf.ec5470fd.woff2').then(success => {
+            if (success) {
+                document.body.style.fontFamily = 'SmileySans-Oblique, sans-serif';
+            }
+        });
+    }
     const loginState = runtime.loginState;
     const routeGuard = runtime.routeGuard;
-
-    function stopFloatingImageSafely() {
-        if (typeof runtime.stopFloatingImage === 'function') {
-            runtime.stopFloatingImage();
-        }
-        runtime.stopFloatingImage = null;
-    }
 
     function stopAllAutoPlay(reason) {
         console.log('[ZE自动播放] 停止：', reason);
@@ -47,26 +56,18 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
         stopAutoPlayZJLLL();
     }
 
-    if (window.top != window) {
-        console.log('当前脚本在iframe中执行，窗口不渲染');
-        return;
-    };
-
-    const style = document.createElement('style');
-    style.type = 'text/css';
-    style.innerHTML = styles;
-    document.head.appendChild(style);
-    exposeCopyText();
+    if (!isLoginPage) exposeCopyText();
 
     // 创建浮动窗口元素
     const windowRoot = document.createElement('div');
     windowRoot.id = 'scriptWindow-root';
     const windowDiv = document.createElement('div');
     windowDiv.id = 'scriptWindow';
+    if (isLoginPage) windowDiv.classList.add('ze-login-window');
 
     function clampWindowPosition(left, top) {
         const width = windowDiv.offsetWidth || 300;
-        const height = windowDiv.offsetHeight || 400;
+        const height = windowDiv.offsetHeight;
         const maxLeft = Math.max(0, window.innerWidth - width);
         const maxTop = Math.max(0, window.innerHeight - height);
         return {
@@ -75,19 +76,14 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
         };
     }
 
-    function applyWindowPosition(left, top, persist = false) {
-        const next = clampWindowPosition(left, top);
+    let panelPosition = settings.position || { left: 10, top: 10 };
+
+    function applyWindowPosition() {
+        const next = clampWindowPosition(panelPosition.left ?? 10, panelPosition.top ?? 10);
         windowDiv.style.left = `${next.left}px`;
         windowDiv.style.top = `${next.top}px`;
-        if (persist) {
-            settings.position = next;
-        }
         return next;
     }
-
-    const storedPosition = settings.position || { left: 10, top: 10 };
-    windowDiv.style.left = `${storedPosition.left ?? 10}px`;
-    windowDiv.style.top = `${storedPosition.top ?? 10}px`;
 
     // 创建header
     const header = document.createElement('div');
@@ -113,6 +109,8 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
     const minimizeButton = document.createElement('button');
     minimizeButton.type = 'button';
     minimizeButton.setAttribute('aria-label', '最小化');
+    minimizeButton.setAttribute('aria-expanded', 'true');
+    minimizeButton.setAttribute('aria-controls', 'window-content');
     minimizeButton.innerHTML = `
           <svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24">
               <path d="M0 0h24v24H0V0z" fill="none"></path>
@@ -123,8 +121,14 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
 
     // 创建主体容器
     const contentDiv = document.createElement('div');
-    contentDiv.style.display = 'flex';
-    contentDiv.style.height = 'calc(100% - 40px)';
+    contentDiv.id = 'window-content';
+    const contentLayout = document.createElement('div');
+    contentLayout.id = 'window-content-layout';
+    let isMinimized = false;
+
+    function syncPanelHeight() {
+        contentDiv.style.height = isMinimized ? '0px' : `${contentLayout.offsetHeight}px`;
+    }
 
     // 创建导航栏
     const navBar = document.createElement('div');
@@ -143,6 +147,7 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
 
     let currentPage = null;
     let pageSwitchToken = 0;
+    let refreshHomeActions = () => {};
 
     function syncNav(pageId) {
         navBar.dataset.active = pageId;
@@ -201,24 +206,62 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
     // 创建内容显示区域
     const displayArea = document.createElement('div');
     displayArea.id = 'window-display';
+    const captchaPanel = isLoginPage ? document.createElement('div') : null;
 
     // 组装元素
-    contentDiv.appendChild(navBar);
-    contentDiv.appendChild(displayArea);
+    contentLayout.append(navBar, displayArea);
+    contentDiv.appendChild(contentLayout);
     windowDiv.appendChild(header);
     windowDiv.appendChild(contentDiv);
     windowRoot.appendChild(windowDiv);
     document.body.appendChild(windowRoot);
-    applyWindowPosition(windowDiv.offsetLeft, windowDiv.offsetTop);
     renderHomePage();
+    if (captchaPanel) initializeLoginCaptcha({ panel: captchaPanel });
+    const canObserveResize = typeof ResizeObserver !== 'undefined';
+    if (canObserveResize) {
+        syncPanelHeight();
+        const panelResize = new ResizeObserver(entries => {
+            if (!windowDiv.offsetWidth) return;
+            if (entries.some(({ target }) => target === contentLayout)) syncPanelHeight();
+            applyWindowPosition();
+        });
+        panelResize.observe(contentLayout);
+        panelResize.observe(windowDiv);
+    }
+    applyWindowPosition();
 
-    let isMinimized = false;
+    let homeRefreshPending = false;
+    const pageObserver = new MutationObserver(mutations => {
+        if (currentPage !== 'home' || homeRefreshPending || mutations.every(({ target }) => windowRoot.contains(target))) {
+            return;
+        }
+        homeRefreshPending = true;
+        requestAnimationFrame(() => {
+            homeRefreshPending = false;
+            if (currentPage === 'home') refreshHomeActions();
+        });
+    });
+    if (!isLoginPage) {
+        pageObserver.observe(document.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['class', 'hidden', 'style']
+        });
+    }
 
     // 最小化/还原功能
     minimizeButton.addEventListener('click', () => {
-        if (!isMinimized) {
-            contentDiv.style.display = 'none';
-            windowDiv.style.height = '50px';
+        isMinimized = !isMinimized;
+        contentDiv.inert = isMinimized;
+        if (canObserveResize) {
+            syncPanelHeight();
+        } else {
+            contentDiv.hidden = isMinimized;
+            applyWindowPosition();
+        }
+        if (isMinimized) {
+            minimizeButton.setAttribute('aria-label', '展开');
             minimizeButton.innerHTML = `
           <svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24">
               <path d="M0 0h24v24H0V0z" fill="none"></path>
@@ -226,8 +269,7 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
           </svg>
       `;
         } else {
-            contentDiv.style.display = 'flex';
-            windowDiv.style.height = '400px';
+            minimizeButton.setAttribute('aria-label', '最小化');
             minimizeButton.innerHTML = `
           <svg xmlns="http://www.w3.org/2000/svg" height="24" viewBox="0 0 24 24" width="24">
               <path d="M0 0h24v24H0V0z" fill="none"></path>
@@ -235,8 +277,7 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
           </svg>
       `;
         }
-        isMinimized = !isMinimized;
-        applyWindowPosition(windowDiv.offsetLeft, windowDiv.offsetTop, true);
+        minimizeButton.setAttribute('aria-expanded', String(!isMinimized));
     });
 
     // 拖动功能
@@ -259,57 +300,58 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
         if (!isDragging) {
             return;
         }
-        applyWindowPosition(e.clientX - offsetX, e.clientY - offsetY);
+        panelPosition = { left: e.clientX - offsetX, top: e.clientY - offsetY };
+        applyWindowPosition();
     }
 
     function onMouseUp() {
         isDragging = false;
         document.removeEventListener('mousemove', onMouseMove);
         document.removeEventListener('mouseup', onMouseUp);
-        applyWindowPosition(windowDiv.offsetLeft, windowDiv.offsetTop, true);
+        panelPosition = applyWindowPosition();
+        settings.position = panelPosition;
     }
 
-    window.addEventListener('resize', () => {
-        applyWindowPosition(windowDiv.offsetLeft, windowDiv.offsetTop, true);
-    });
+    window.addEventListener('resize', applyWindowPosition);
     if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', () => {
-            applyWindowPosition(windowDiv.offsetLeft, windowDiv.offsetTop, true);
-        });
+        window.visualViewport.addEventListener('resize', applyWindowPosition);
     }
 
-    function toggleMute() {
-        const videoElement = document.querySelector('video');
-        // 通过 .switch 找到包含复选框的父元素
-        const muteLabel = document.querySelector('.switch');
+    window.addEventListener('keydown', function (event) {
+        if (event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
 
-        // 在 .switch 中找到复选框
-        const muteCheckbox = muteLabel ? muteLabel.querySelector('input[type="checkbox"]') : null;
-        if (videoElement) { // 确保视频元素存在
-            videoElement.muted = muteCheckbox.checked; // 根据复选框状态设置视频的静音
+        if (event.key === 'F9') {
+            event.preventDefault();
+            windowDiv.style.display = windowDiv.style.display === 'none' ? '' : 'none';
+        } else if (!isLoginPage && event.key === 'F2' && hasQuestionPage()) {
+            event.preventDefault();
+            toggleAnswers();
         }
+    });
 
-        // 更新静音状态到 localStorage
-        settings.mute = muteCheckbox.checked;
+    // The login page shares the window shell, but does not start course services.
+    if (isLoginPage) return;
 
+    function findVideo() {
+        return [...document.querySelectorAll('video')].find(video => video.checkVisibility?.() !== false);
+    }
+
+    function toggleMute(event) {
+        const video = findVideo();
+        if (!video) return;
+        video.muted = event.currentTarget.checked;
+        settings.mute = video.muted;
     }
 
     function setVideoSpeed(speed) {
-        const videoElement = document.querySelector('video'); // 获取视频元素
-
-        // 确保视频元素存在，并且speed值有效
-        if (videoElement && speed) {
-            // 设置视频播放速度
-            videoElement.playbackRate = parseFloat(speed); // 转换为浮动数值，例如 1.5, 2, 0.5 等
-        }
-        // 更新速度到 localStorage
+        const video = findVideo();
+        if (!video) return;
+        video.playbackRate = Number(speed);
         settings.speed = speed;
-
     }
 
     function applySwitchStyles() {
-        // 获取所有的 switch 元素
-        const switches = document.querySelectorAll('.switch');
+        const switches = displayArea.querySelectorAll('.switch');
 
         // 遍历每一个 switch 元素，应用样式
         switches.forEach(switchElement => {
@@ -602,44 +644,6 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
         // 将元素添加到 displayArea
         displayArea.appendChild(imgContainer);
 
-        // 创建“视频静音”按钮
-        const examModeLabel = document.createElement('label');
-        examModeLabel.classList.add('switch');
-
-        const examModeCheckbox = document.createElement('input');
-        examModeCheckbox.type = 'checkbox';
-        examModeCheckbox.classList.add('checkbox');
-        examModeCheckbox.classList.add('examMode');
-
-        const sliderDiv = document.createElement('div');
-        sliderDiv.classList.add('slider');
-
-
-
-        // 创建静音文本
-        const examModeText = document.createElement('span');
-        examModeText.textContent = '考试模式';
-        examModeText.style.whiteSpace = 'nowrap';
-        examModeText.style.marginRight = '112px'; // 给文字和开关之间添加间距
-
-        // 包装文字和静音开关的容器
-        const examModeWrapper = document.createElement('div');
-        examModeWrapper.style.display = 'flex';
-        examModeWrapper.style.width = '89%'; // 宽度设置为100%
-        examModeWrapper.style.alignItems = 'center'; // 对齐方式设置为垂直居中
-        examModeWrapper.style.justifyContent = 'flex-start'; // 靠左对齐
-        examModeWrapper.style.marginTop = '8px'; // 添加上方间隔
-        examModeWrapper.style.marginBottom = '0px'; // 添加下方间隔
-        examModeWrapper.appendChild(examModeText);
-        examModeWrapper.appendChild(examModeLabel);
-
-        // 设置考试模式开关的初始状态
-        examModeCheckbox.checked = settings.examMode;
-        examModeCheckbox.addEventListener('change', toggleExamMode);
-        examModeLabel.appendChild(examModeCheckbox);
-        examModeLabel.appendChild(sliderDiv);
-
-
         // 创建“课件速刷”开关
         const DoVideoLabel = document.createElement('label');
         DoVideoLabel.classList.add('switch');
@@ -682,7 +686,6 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
         DoVideoWrapper.appendChild(questionMark2);
         DoVideoWrapper.appendChild(DoVideoLabel);
 
-        // 设置考试模式开关的初始状态
         DoVideoCheckbox.checked = settings.speedRun;
         DoVideoCheckbox.addEventListener('change', async function () {
             if (!settings.speedRun) {
@@ -698,8 +701,36 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
 
 
         displayArea.appendChild(DoVideoWrapper);
-        displayArea.appendChild(examModeWrapper);
 
+        const answerInterval = document.createElement('label');
+        answerInterval.className = 'ze-answer-interval';
+        const intervalInput = document.createElement('input');
+        intervalInput.type = 'number';
+        intervalInput.min = '0';
+        intervalInput.step = 'any';
+        intervalInput.value = settings.autoAnswerInterval;
+        intervalInput.setAttribute('aria-label', '自动答题间隔（秒）');
+        intervalInput.addEventListener('input', () => {
+            settings.autoAnswerInterval = intervalInput.valueAsNumber;
+        });
+        intervalInput.addEventListener('change', () => {
+            intervalInput.value = settings.autoAnswerInterval;
+        });
+        const intervalValue = document.createElement('span');
+        intervalValue.append(intervalInput, '秒');
+        answerInterval.append('自动答题间隔', intervalValue);
+        displayArea.appendChild(answerInterval);
+
+        const shortcutHelp = document.createElement('section');
+        shortcutHelp.className = 'ze-shortcut-help';
+        shortcutHelp.innerHTML = `
+            <h3>快捷键</h3>
+            <dl>
+                <div><dt>显示或隐藏面板</dt><dd><kbd>F9</kbd> / <kbd>Shift+F9</kbd></dd></div>
+                <div><dt>切换答案显示</dt><dd><kbd>F2</kbd></dd></div>
+            </dl>
+        `;
+        displayArea.appendChild(shortcutHelp);
 
         applySwitchStyles();
     }
@@ -712,28 +743,28 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
         currentPage = 'home';
         syncNav('home');
         displayArea.innerHTML = '';
+        if (captchaPanel) {
+            displayArea.appendChild(captchaPanel);
+            return;
+        }
 
-        // 创建按钮容器 div
         const buttonContainer = document.createElement('div');
-        buttonContainer.style.display = 'flex';
-        buttonContainer.style.flexDirection = 'column'; // 按钮垂直排列
-
-        buttonContainer.style.justifyContent = 'flex-start'; // 靠左对齐
-        buttonContainer.style.gap = '20px'; // 按钮之间的间距
-        buttonContainer.style.marginTop = '20px'; // 给容器添加顶部间距
+        buttonContainer.className = 'ze-home-actions';
 
         // 创建“显示答案”按钮
         const showAnswerButton = document.createElement('button');
-        if (!runtime.showAnswer) {
-            showAnswerButton.textContent = '显示答案';
-        } else {
-            showAnswerButton.textContent = '隐藏答案';
-        }
+        showAnswerButton.type = 'button';
         showAnswerButton.classList.add('showAnswerButton', 'ze-action-button');
+        showAnswerButton.setAttribute('aria-keyshortcuts', 'F2');
 
         showAnswerButton.addEventListener('click', async () => {
             await toggleAnswers();
         });
+
+        const autoAnswerButton = document.createElement('button');
+        autoAnswerButton.type = 'button';
+        autoAnswerButton.classList.add('autoAnswerButton', 'ze-action-button');
+        autoAnswerButton.addEventListener('click', () => toggleAnswers('fill'));
 
         // 创建“初始化同步”按钮
         const syncButton = document.createElement('button');
@@ -771,7 +802,6 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
                         if (!chapters) {
                             msg = ["error", "没有拿到当前课程的章节数据，请刷新页面后重新进入章节内容"];
                         } else {
-                            runtime.stopFloatingImage = createFloatingImageWorld();
                             msg = await autoPlay(chapters, routeGuard);
                         }
                     }
@@ -784,7 +814,7 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
                 if (myRun !== runtime.autoPlayRunId) return;
                 autoplayButton.innerText = '自动播放';
                 runtime.isPlaying = false;
-                stopFloatingImageSafely();
+                refreshHomeActions();
 
                 if (msg && msg[0] === "error") {
                     displayErrorNotification('自动播放未完成', [msg[1]]);
@@ -796,7 +826,7 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
                 runtime.isPlaying = false;
                 stopAllAutoPlay('用户点击停止');
                 autoplayButton.innerText = '自动播放';
-                stopFloatingImageSafely();
+                refreshHomeActions();
                 displaySuccessNotification('已停止自动播放', '');
             }
         });
@@ -957,17 +987,34 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
         bodyContainer.appendChild(speedRow);
 
 
-        // 将按钮添加到容器中
-        buttonContainer.appendChild(showAnswerButton);
-        buttonContainer.appendChild(syncButton);
-        buttonContainer.appendChild(autoplayButton);
-        // 添加静音按钮到容器
-        buttonContainer.appendChild(muteWrapper);
-        buttonContainer.appendChild(bodyContainer);
+        const emptyMessage = document.createElement('p');
+        emptyMessage.className = 'ze-home-empty';
+        emptyMessage.textContent = '当前页面没有可用操作';
 
-        // 将按钮容器添加到页面中
+        buttonContainer.append(autoAnswerButton, showAnswerButton, syncButton, autoplayButton, muteWrapper, bodyContainer, emptyMessage);
         displayArea.appendChild(buttonContainer);
+        syncAnswerButtons();
         applySwitchStyles();
+
+        refreshHomeActions = () => {
+            const hasVideo = Boolean(findVideo());
+            const canAutoplay = window.location.hostname === 'www.zjooc.cn'
+                ? isOnChapterPage()
+                : Boolean(document.querySelector('div.chapter'));
+            const controls = [
+                [autoAnswerButton, runtime.answerMode === 'fill' || canAutoAnswer()],
+                [showAnswerButton, hasQuestionPage()],
+                [syncButton, hasEditorToUnlock()],
+                [autoplayButton, runtime.isPlaying || canAutoplay],
+                [muteWrapper, hasVideo],
+                [bodyContainer, hasVideo]
+            ];
+            controls.forEach(([control, available]) => {
+                control.hidden = !available;
+            });
+            emptyMessage.hidden = controls.some(([, available]) => available);
+        };
+        refreshHomeActions();
     }
 
     async function validateTokenWithRetry(retries = 3) {
@@ -1033,59 +1080,7 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
 
     fixBlankPage();
 
-    async function toggleExamMode() {
-
-        const examModeCheckbox = document.getElementsByClassName('examMode')[0];
-        console.log(examModeCheckbox);
-        if(!settings.examMode) {
-            const result = await showConfirmDialog("开启后插件窗口将默认不显示！！！你可以您可以通过快捷键F9开关窗口，F2开关答案显示，所有提示弹窗提示也将不会显示。你确定要开启吗？");
-            if (!result) {
-                console.log('取消开启');
-                renderSettingsPage();
-                return;
-            }
-        }
-        // 删除所有 .modified 的元素
-        const modifiedElements = document.querySelectorAll('.modified');
-        modifiedElements.forEach(element => {
-            element.remove();
-        });
-
-        // 更新 localStorage 中的考试模式设置
-        settings.examMode = !settings.examMode;
-        console.log(settings.examMode);
-        // 保存更新后的设置
-
-        if (runtime.showAnswer) {
-            displayRightAnswers();
-        }
-
-    };
-
-
     installNetworkHooks();
-
-    if (settings.examMode) {
-        const scriptWindow = document.getElementById('scriptWindow');
-        if (scriptWindow) {
-            if (scriptWindow.style.display === 'none') {
-                scriptWindow.style.display = 'block';
-            } else {
-                scriptWindow.style.display = 'none';
-            }
-        }
-    }
-    window.addEventListener('keydown', function (event) {
-        if (event.keyCode === 113) {
-            toggleAnswers();
-        }
-        if (event.keyCode === 120) {
-            const scriptWindow = document.getElementById('scriptWindow');
-            if (scriptWindow) {
-                scriptWindow.style.display = scriptWindow.style.display === 'none' ? 'block' : 'none';
-            }
-        }
-    });
 
     installHistoryHooks({
         onLeaveChapterPage(href) {
@@ -1096,7 +1091,7 @@ import checkIfZJLLL from './platform/zjlll/ifZJLLL.js';
             if (autoplayButton) {
                 autoplayButton.innerText = '自动播放';
             }
-            stopFloatingImageSafely();
+            refreshHomeActions();
         },
         refreshAnswersForNewPage
     });

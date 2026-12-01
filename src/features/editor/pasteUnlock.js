@@ -1,12 +1,24 @@
 import { displayErrorNotification, displaySuccessNotification } from '../../ui/notifications.js';
 
+const editorSelector = '[class*="cke_browser_webkit"]';
+
+function findEditors() {
+    return [...document.querySelectorAll(editorSelector)].filter(editor =>
+        editor.querySelector('iframe') && editor.checkVisibility?.() !== false
+    );
+}
+
+export function hasEditorToUnlock() {
+    return !document.querySelector('.ckeditor-container') && findEditors().length > 0;
+}
+
 export function initializeEditorSync() {
     if (document.querySelector('.ckeditor-container')) {
         displayErrorNotification('请勿重复点击', ['检测到页面中已存在替换后的输入框，已跳过执行解除限制操作']);
         return;
     }
 
-    var elements = document.querySelectorAll('[class*="cke_browser_webkit"]');
+    const elements = findEditors();
     if (elements.length == 0) {
         displayErrorNotification('未检测到输入框', ['请在有粘贴限制的输入框的页面点击按钮']);
         return;

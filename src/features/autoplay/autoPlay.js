@@ -1,4 +1,5 @@
 import settings from '../../core/settings.js';
+import { createDialog, createDialogButton } from '../../ui/dialog.js';
 import { doVideo, stopDoVideo } from '../speedrun/doVideo.js';
 // 全局控制变量
 let isRunning = false;
@@ -18,41 +19,6 @@ const START_TIMEOUT = 15000; // 调用 play() 后多久还没开始播放算失�
 const FIND_VIDEO_TIMEOUT = 10000; // 等待视频元素出现的最长时间（毫秒）
 const MIN_PLAY_TIME = 10000; // 无法获取时长时的最短播放时间（毫秒）
 const MAX_VIDEO_RETRY = 3; // 视频播放最大重试次数
-
-// 新增弹窗相关样式和逻辑
-const modalStyle = `
-  .task-modal {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    background: white;
-    padding: 20px;
-    border-radius: 8px;
-    box-shadow: 0 0 10px rgba(0,0,0,0.3);
-    z-index: 9999;
-    max-width: 80%;
-    max-height: 80vh;
-    overflow: auto;
-    width: 500px;
-  }
-  .task-tree {
-    margin: 10px 0;
-  }
-  .task-item {
-    margin-left: 20px;
-    padding: 5px 0;
-    word-break: break-word;
-    overflow-wrap: break-word;
-  }
-  .modal-actions {
-    text-align: right;
-    margin-top: 15px;
-  }
-  .task-checkbox {
-    margin-right: 8px;
-  }
-`;
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
@@ -165,56 +131,35 @@ function findTasks(parsedData) {
 // 显示任务选择弹窗
 function showTaskModal(taskTree) {
   return new Promise(resolve => {
-    const style = document.createElement('style');
-    style.textContent = modalStyle;
-    style.setAttribute('data-for', 'task-modal'); // 添加标识
+    const { dialog, body, actions } = createDialog('请选择要完成的课件');
+    dialog.classList.add('ze-task-dialog');
 
-    const modal = document.createElement('div');
-    modal.className = 'task-modal';
-
-    const renderTree = (items, depth = 0) => {
-      return items.map(item => `
-        <div class="task-item" style="margin-left: ${depth * 20}px">
-          ${item.children ? `
-            <strong>${escapeHtml(item.name)}</strong>
-            ${renderTree(item.children, depth + 1)}
-          ` : `
-            <label>
-              <input type="checkbox" 
-                class="task-checkbox" 
-                ${item.selected ? 'checked' : ''}
-                data-section="${item.sectionIndex}"
-                data-lesson="${item.lessonIndex}"
-                data-resource-type="${item.resourceType}">
-              ${escapeHtml(item.name)} (${item.resourceType === 1 ? '视频' : '文档'})
-            </label>
-          `}
-        </div>
-      `).join('');
-    };
-
-    modal.innerHTML = `
-      <h3>请选择要完成的课件</h3>
-      <div class="task-tree">
-        ${renderTree(taskTree)}
+    const renderTree = items => items.map(item => item.children ? `
+      <div class="ze-task-group">
+        <strong>${escapeHtml(item.name)}</strong>
+        <div class="ze-task-children">${renderTree(item.children)}</div>
       </div>
-      <div class="modal-actions">
-        <button id="confirm-btn">开始任务</button>
-        <button id="cancel-btn">取消</button>
-      </div>
-    `;
+    ` : `
+      <label class="ze-task-choice">
+        <input type="checkbox" class="task-checkbox" ${item.selected ? 'checked' : ''}
+          data-section="${item.sectionIndex}" data-lesson="${item.lessonIndex}"
+          data-resource-type="${item.resourceType}">
+        <span>${escapeHtml(item.name)}（${item.resourceType === 1 ? '视频' : '文档'}）</span>
+      </label>
+    `).join('');
+
+    body.innerHTML = renderTree(taskTree);
 
     const close = (result) => {
       closeTaskModal = null;
-      modal.remove();
-      style.remove();
+      dialog.close();
       resolve(result);
     };
 
     const handleConfirm = () => {
       const selectedTasks = [];
       // 使用更可靠的选择器并确保正确获取所有选中的复选框
-      const checkboxes = modal.querySelectorAll('input.task-checkbox:checked');
+      const checkboxes = body.querySelectorAll('input.task-checkbox:checked');
       console.log('选中的复选框数量:', checkboxes.length);
 
       checkboxes.forEach(checkbox => {
@@ -239,12 +184,16 @@ function showTaskModal(taskTree) {
       close(selectedTasks);
     };
 
-    modal.querySelector('#confirm-btn').addEventListener('click', handleConfirm);
-    modal.querySelector('#cancel-btn').addEventListener('click', () => close(null));
+    const cancel = createDialogButton('取消', () => close(null));
+    cancel.autofocus = true;
+    actions.append(cancel, createDialogButton('开始任务', handleConfirm, { primary: true }));
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      close(null);
+    });
     closeTaskModal = () => close(null);
-
-    document.body.appendChild(style);
-    document.body.appendChild(modal);
+    document.body.append(dialog);
+    dialog.showModal();
   });
 }
 

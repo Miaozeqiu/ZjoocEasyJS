@@ -1,80 +1,48 @@
-/**
- * 显示一个确认对话框
- * @param {string} message - 要显示的消息
- * @param {string} title - 对话框标题
- * @returns {Promise<boolean>} - 用户点击"是"返回true，点击"否"返回false
- */
-export function showConfirmDialog(message, title = "是否确认开启") {
-    return new Promise((resolve) => {
-        // 创建遮罩层
-        const overlay = document.createElement('div');
-        overlay.style.cssText = `
-            position: fixed;
-            top: 0;
-            left: 0;
-            width: 100%;
-            height: 100%;
-            background: rgba(0, 0, 0, 0.36);
-            z-index: 9999999;
-        `;
-        document.body.appendChild(overlay);
+let nextDialogId = 0;
 
-        const modal = document.createElement('div');
-        modal.style.cssText = `
-            position: fixed;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            color: #1d1d1f;
-            background: rgba(255, 255, 255, 0.72);
-            -webkit-backdrop-filter: blur(24px) saturate(180%);
-            backdrop-filter: blur(24px) saturate(180%);
-            padding: 20px;
-            border-radius: 14px;
-            border: 1px solid rgba(255, 255, 255, 0.5);
-            box-shadow: 0 16px 48px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.55);
-            z-index: 10000000000000;
-            width: 400px;
-        `;
+export function createDialog(title) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'ze-dialog';
 
-        modal.innerHTML = `
-            <h3 style="margin-top: 0; font-size: 20px; font-weight: 600;">${title}</h3>
-            <p>${message}</p>
-            <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
-                <button id="confirm-yes" style="
-                    padding: 8px 16px;
-                    background: #4D6BFE;
-                    color: white;
-                    border: none;
-                    border-radius: 4px;
-                    cursor: pointer;
-                ">是</button>
-                <button id="confirm-no" style="
-                    padding: 8px 16px;
-                    background: #f5f5f5;
-                    color: #333;
-                    border: 1px solid #ddd;
-                    border-radius: 4px;
-                    cursor: pointer;
-                ">否</button>
-            </div>
-        `;
+    const heading = document.createElement('h3');
+    heading.className = 'ze-dialog-heading';
+    heading.id = `ze-dialog-title-${++nextDialogId}`;
+    heading.textContent = title;
+    dialog.setAttribute('aria-labelledby', heading.id);
 
-        document.body.appendChild(modal);
+    const body = document.createElement('div');
+    body.className = 'ze-dialog-body';
+    const actions = document.createElement('div');
+    actions.className = 'ze-dialog-actions';
+    dialog.append(heading, body, actions);
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
 
-        const yesButton = modal.querySelector('#confirm-yes');
-        const noButton = modal.querySelector('#confirm-no');
+    return { dialog, heading, body, actions };
+}
 
-        yesButton.addEventListener('click', () => {
-            document.body.removeChild(modal);
-            document.body.removeChild(overlay);
-            resolve(true);
-        });
+export function createDialogButton(label, onClick, { primary = false } = {}) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = primary ? 'ze-dialog-button ze-dialog-button-primary' : 'ze-dialog-button';
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+}
 
-        noButton.addEventListener('click', () => {
-            document.body.removeChild(modal);
-            document.body.removeChild(overlay);
-            resolve(false);
-        });
+export function showConfirmDialog(message, title = '是否确认开启') {
+    return new Promise(resolve => {
+        const { dialog, heading, body, actions } = createDialog(title);
+        const description = document.createElement('p');
+        description.id = `${heading.id}-description`;
+        description.textContent = message;
+        dialog.setAttribute('aria-describedby', description.id);
+        body.append(description);
+
+        const cancel = createDialogButton('取消', () => dialog.close());
+        cancel.autofocus = true;
+        actions.append(cancel, createDialogButton('确认开启', () => dialog.close('confirmed'), { primary: true }));
+        dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirmed'), { once: true });
+        document.body.append(dialog);
+        dialog.showModal();
     });
 }

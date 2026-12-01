@@ -1,4 +1,4 @@
-import { createElement, House, Link, Settings } from 'lucide';
+import { createElement, House, Link, Pencil, Settings } from 'lucide';
 
 const DEFAULT_ATTRS = {
     width: 20,
@@ -15,4 +15,5 @@ export const icons = {
     home: House,
     settings: Settings,
     links: Link,
+    pencil: Pencil,
 };

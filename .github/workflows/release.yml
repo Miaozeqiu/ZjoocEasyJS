@@ -1,0 +1,77 @@
+name: Release userscript
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the validated build from main
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: userscript-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=registry.npmmirror.com
+      - run: npm test
+      - run: npm run build
+      - name: Prepare installer
+        id: package
+        shell: bash
+        run: |
+          release_dir="$RUNNER_TEMP/zjooc-release"
+          tag=$(node scripts/prepare-release.mjs "$GITHUB_RUN_NUMBER" "$release_dir")
+          node --check "$release_dir/zaizhexue.user.js"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          main_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "A newer commit is on main. Its run will publish the release."
+            exit 0
+          fi
+
+          asset="$RUNNER_TEMP/zjooc-release/zaizhexue.user.js"
+          if ! release=$(gh release view "$TAG" --json targetCommitish,isDraft,assets); then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "在浙学助手 ${TAG#v}" --generate-notes --draft
+            release=$(gh release view "$TAG" --json targetCommitish,isDraft,assets)
+          fi
+
+          if ! jq -e --arg sha "$GITHUB_SHA" '.targetCommitish == $sha' <<< "$release" > /dev/null; then
+            echo "::error::Release $TAG targets a different commit."
+            exit 1
+          fi
+
+          if jq -e '.isDraft' <<< "$release" > /dev/null; then
+            if ! jq -e 'any(.assets[]; .name == "zaizhexue.user.js" and .state == "uploaded")' <<< "$release" > /dev/null; then
+              gh release upload "$TAG" "$asset" --clobber
+            fi
+            gh release edit "$TAG" --draft=false --latest
+          elif ! jq -e 'any(.assets[]; .name == "zaizhexue.user.js" and .state == "uploaded")' <<< "$release" > /dev/null; then
+            echo "::error::Published release $TAG is missing its installer."
+            exit 1
+          fi

@@ -2,10 +2,11 @@
 // @name         在浙学助手
 // @namespace    http://tampermonkey.net/
 // @homepage     https://pages.zaizhexue.top/
-// @version      2.1.4
+// @version      2.1.5
 // @description  完全免费的在浙学脚本，支持答案显示，自动挂课，粘贴限制解除 官网：https://pages.zaizhexue.top/
 // @author       Miaoz
 // @match        *://www.zjooc.cn/*
+// @match        https://background.zjooc.cn/gxptLogin*
 // @match        *://*.zjlll.cn/*
 // @icon         https://ss.csid.cc/i/iwqteoqy.png
 // @license      MIT

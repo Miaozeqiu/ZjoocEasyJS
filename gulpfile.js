@@ -2,8 +2,11 @@ const gulp = require('gulp');
 const webpackStream = require('webpack-stream');
 const uglify = require('gulp-uglify-es').default;
 const fs = require('fs');
+const { serveDevScripts } = require('./scripts/dev-server');
 
-function bundle() {
+const sourceFiles = ['src/**/*.js', 'src/**/*.css'];
+
+function bundleSource(devtool) {
   return gulp.src('src/main.js')
     .pipe(webpackStream({
       mode: 'production',
@@ -27,9 +30,12 @@ function bundle() {
         moduleIds: 'named',
         chunkIds: 'named'
       },
-      devtool: 'source-map'
-    }))
-    .pipe(gulp.dest('dist'));
+      devtool
+    }));
+}
+
+function bundle() {
+  return bundleSource('source-map').pipe(gulp.dest('dist'));
 }
 
 function minify() {
@@ -57,9 +63,28 @@ function addMetadata(cb) {
 }
 
 function watchFiles() {
-  gulp.watch(['src/**/*.js', 'src/**/*.css'], gulp.series(bundle, minify, addMetadata));
+  gulp.watch(sourceFiles, gulp.series(bundle, minify, addMetadata));
+}
+
+let devBundle;
+
+function buildDevBundle() {
+  return bundleSource(false).on('data', file => {
+    devBundle = file.contents;
+  });
+}
+
+function serveAndWatch(cb) {
+  serveDevScripts(() => devBundle, error => {
+    if (!error) {
+      const watcher = gulp.watch(sourceFiles, buildDevBundle);
+      watcher.on('error', error => console.error('[dev]', error.message));
+    }
+    cb(error);
+  });
 }
 
 exports.build = gulp.series(bundle, minify, addMetadata);
+exports.dev = gulp.series(buildDevBundle, serveAndWatch);
 exports.watch = gulp.series(bundle, minify, addMetadata, watchFiles);
 exports.default = exports.build;

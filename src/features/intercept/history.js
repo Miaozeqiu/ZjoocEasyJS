@@ -21,7 +21,7 @@ export function installHistoryHooks({ onLeaveChapterPage, refreshAnswersForNewPa
                 displayErrorNotification('自动播放已停止', ['页面已离开章节内容']);
             }, 800);
         }
-        if (runtime.showAnswer) {
+        if (runtime.answerMode) {
             clearTimeout(answerRefreshTimer);
             answerRefreshTimer = setTimeout(() => {
                 refreshAnswersForNewPage();

@@ -3,11 +3,23 @@ class Settings {
     static STORAGE_KEY_POSITION = 'floating_window_position';
     static STORAGE_KEY_MUTE = 'video_mute';
     static STORAGE_KEY_SPEED = 'video_speed';
-    static STORAGE_KEY_EXAM_MODE = 'exam_mode';
     static STORAGE_KEY_USERNAME = 'username';
     static STORAGE_KEY_USER_ID = 'user_id';
     static STORAGE_KEY_CREATE_TIME = 'create_time';
     static STORAGE_KEY_DO_VIDEO = 'do_video';
+    static STORAGE_KEY_AUTO_ANSWER_INTERVAL = 'auto_answer_interval_seconds';
+
+    static get autoAnswerInterval() {
+      const stored = localStorage.getItem(this.STORAGE_KEY_AUTO_ANSWER_INTERVAL);
+      const seconds = Number(stored);
+      return stored?.trim() && Number.isFinite(seconds) && seconds >= 0 ? seconds : 3;
+    }
+
+    static set autoAnswerInterval(seconds) {
+      if (Number.isFinite(seconds) && seconds >= 0) {
+        localStorage.setItem(this.STORAGE_KEY_AUTO_ANSWER_INTERVAL, String(seconds));
+      }
+    }
     
     static get createTime() {
       return localStorage.getItem(this.STORAGE_KEY_CREATE_TIME);
@@ -77,15 +89,6 @@ class Settings {
   
     static set mute(value) {
       localStorage.setItem(this.STORAGE_KEY_MUTE, value.toString());
-    }
-  
-    // 直接访问考试模式
-    static get examMode() {
-      return localStorage.getItem(this.STORAGE_KEY_EXAM_MODE) === 'true';
-    }
-  
-    static set examMode(value) {
-      localStorage.setItem(this.STORAGE_KEY_EXAM_MODE, value.toString());
     }
   }
   export default Settings;

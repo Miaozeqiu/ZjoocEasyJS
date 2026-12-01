@@ -1,15 +1,15 @@
-import { displaySuccessNotification } from './notifications.js';
+import { displayErrorNotification, displaySuccessNotification } from './notifications.js';
 
 export function copyText(element) {
     const range = document.createRange();
-    range.selectNode(element);
+    range.selectNodeContents(element);
     window.getSelection().removeAllRanges();
     window.getSelection().addRange(range);
     try {
         document.execCommand('copy');
-        displaySuccessNotification('复制成功', '😀');
+        displaySuccessNotification('复制成功');
     } catch (err) {
-        alert('复制失败');
+        displayErrorNotification('复制失败', []);
     }
     window.getSelection().removeAllRanges();
 }
