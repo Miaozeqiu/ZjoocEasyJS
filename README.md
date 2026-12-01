@@ -21,7 +21,7 @@
 
 ## 效果展示 
 
-![在浙学助手 v2.1.5 效果展示](https://share.m0zey.com/i/AO1pTJQq.png)
+![在浙学助手 v2.1.5 效果展示](./docs/assets/zaizhexue-assistant-poster.png)
 </div>
 <div align="center">
 
