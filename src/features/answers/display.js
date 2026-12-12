@@ -11,6 +11,8 @@ import { createSubjectMatcher, questionElements, questionIdentity } from './matc
 
 const answerNoteSelector = '.ze-answer-note, .ze-blank-answer-summary, .ze-tiku-credit.modified';
 const examRoute = /\/exam\/do\/([^/]+)\/?$/;
+// 作业编号不一定是试卷编号，仅用作业路径判断入口是否可用。
+const homeworkRoute = /\/homework\/do\/[^/]+\/?$/;
 const examChoiceInput = '.common_test_option input:is([type="radio"], [type="checkbox"]):enabled';
 const examBlankInput = '.el-input > input.el-input__inner:is([type="text"], :not([type]))';
 
@@ -516,8 +518,11 @@ export function hasAnswerCard() {
 }
 
 export function canAutoAnswer() {
-    return hasAnswerCard() || (examRoute.test(currentPaperPath()) && wholePaperQuestions().some(question =>
-        question.querySelector(`${examChoiceInput}, ${examBlankInput}:enabled:not([readonly])`)));
+    if (hasAnswerCard()) return true;
+    const path = currentPaperPath();
+    if (!examRoute.test(path) && !homeworkRoute.test(path)) return false;
+    return wholePaperQuestions().some(question =>
+        question.querySelector(`${examChoiceInput}, ${examBlankInput}:enabled:not([readonly])`));
 }
 
 export async function refreshAnswersForNewPage() {

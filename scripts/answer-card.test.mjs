@@ -214,6 +214,19 @@ test('整页试卷便签插在选项和填空输入框之后，显示答案不�
     assert.equal(document.querySelector('#platform-marker').style.display, '');
 });
 
+test('整页作业可从显示答案切换到自动答题，作业编号与试卷编号可以不同', async t => {
+    const { document, window, checked, submissions } = makeExam(t);
+    window.history.replaceState(null, '', '/ucenter/student/course/study/course/homework/do/12345');
+    assert.equal(canAutoAnswer(), true);
+    await toggleAnswers();
+    assert.deepEqual(checked('single'), []);
+    await toggleAnswers('fill');
+    assert.deepEqual(checked('single'), ['B']);
+    assert.equal(submissions(), 0);
+    document.querySelectorAll('input').forEach(input => { input.disabled = true; });
+    assert.equal(canAutoAnswer(), false);
+});
+
 test('整页自动答题按题序滚动和填写、显示进度，并保留手填答案', async t => {
     const { document, checked, scrolls, submissions } = makeExam(t);
     const running = toggleAnswers('fill');
