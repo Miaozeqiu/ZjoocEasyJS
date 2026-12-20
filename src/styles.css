@@ -841,6 +841,7 @@ dialog.ze-dialog,
 }
 #scriptWindow .ze-action-button:disabled { opacity: .65; cursor: default; }
 
+#scriptWindow .ze-auto-answer-bolt::before,
 #scriptWindow .autoAnswerButton[aria-pressed="false"]::before {
     clip-path: polygon(51% 4%, 87% 4%, 64% 39%, 94% 39%, 34% 98%, 44% 56%, 12% 56%);
 }
@@ -871,56 +872,58 @@ dialog.ze-dialog,
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding-inline: 7px;
+    padding: 6px 7px 13px;
     font-size: 14px;
+    white-space: nowrap;
 }
 
-#scriptWindow .autoAnswerButton[aria-pressed="true"]::before {
+#scriptWindow .ze-auto-answer-bolt {
+    display: grid;
+    place-items: center;
+    flex: 0 0 23px;
+    height: 23px;
+    border-radius: 50%;
+    background: linear-gradient(#ffb32a, #ec7911);
+    box-shadow: inset 0 1px 1px #fff0a1, 0 2px 0 #bf6117, 0 3px 3px #a2531538;
+}
+#scriptWindow .ze-auto-answer-bolt::before {
     content: '';
+    width: 16px;
+    height: 16px;
+    background: #fffbd8;
+}
+
+#scriptWindow .ze-auto-answer-track {
     position: absolute;
-    inset: auto 12px 4px;
-    border-radius: 2px;
-    height: 3px;
-    background: var(--ze-leaf);
-    transform: scaleX(var(--ze-answer-progress, 0));
-    transform-origin: left;
-    transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
+    inset: auto 18px 7px;
+    height: 5px;
+    border-radius: 8px;
+    background: #e9b54c;
+    box-shadow: inset 0 1px 2px #ad601e80, 0 1px 0 #fff6bd;
+    overflow: hidden;
     pointer-events: none;
 }
-
-#scriptWindow .ze-auto-answer-pencil-wrap {
-    position: relative;
-    flex: 0 0 16px;
-    height: 16px;
-}
-
-#scriptWindow .ze-auto-answer-pencil {
-    position: absolute;
-    inset: 0;
-    width: 100%;
+#scriptWindow .ze-auto-answer-track::before {
+    content: '';
+    display: block;
     height: 100%;
-}
-
-#scriptWindow .ze-auto-answer-pencil-mark {
-    position: absolute;
-    inset: auto 2px 0 0;
-    height: 1.5px;
-    border-radius: 30% 70% 35% 60%;
-    background: currentColor;
-    transform: scaleX(0.36) rotate(-5deg);
-    transform-origin: left;
-    opacity: 0.65;
+    width: calc(100% * var(--ze-answer-progress, 0));
+    border-radius: inherit;
+    background: linear-gradient(#b8f252, #82bf1a);
+    box-shadow: inset 0 -1px 1px #62811e80;
+    transition: width 180ms ease-out;
 }
 
 #scriptWindow .ze-auto-answer-count {
     color: var(--ze-moss);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
+    letter-spacing: normal;
     white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
-    #scriptWindow .autoAnswerButton[aria-pressed="true"]::before { transition: none; }
+    #scriptWindow .ze-auto-answer-track::before { transition: none; }
 }
 
 #scriptWindow.ze-login-window #window-display { padding: 12px; }

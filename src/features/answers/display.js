@@ -2,12 +2,11 @@ import settings from '../../core/settings.js';
 import { runtime } from '../../core/runtime.js';
 import { checkRightAnswer, fetchOriginalJson } from './paper.js';
 import { displayErrorNotification, displaySuccessNotification } from '../../ui/notifications.js';
-import { createIcon, icons } from '../../ui/icons.js';
 import { copyText } from '../../ui/copyText.js';
-import { fillCardBlanks, fillCardChoices, parseBlankAnswers } from './cardFill.js';
+import { cardControlsReady, fillCardBlanks, fillCardChoices, parseBlankAnswers } from './cardFill.js';
 import { runAnswerCard, runAnswerList } from './cardRunner.js';
 import { createLinkIcon } from '../../assets/linkIcons.js';
-import { createSubjectMatcher, questionElements, questionIdentity } from './match.js';
+import { createSubjectLookup, createSubjectMatcher, questionElements, questionIdentity } from './match.js';
 
 const answerNoteSelector = '.ze-answer-note, .ze-blank-answer-summary, .ze-tiku-credit.modified';
 const wholePaperRoute = /\/(?:exam|homework)\/do\/([^/]+)\/?$/;
@@ -157,7 +156,8 @@ export async function displayRightAnswers() {
             return;
         }
 
-        const matchSubject = createSubjectMatcher(subjects);
+        const lookup = createSubjectLookup(subjects);
+        const matchSubject = question => lookup(question).subject;
         if (mode === 'fill') {
             if (card) bindCardNavigation(document.querySelector('.index_box'));
             const childFallback = card ? 'li' : undefined;
@@ -172,6 +172,7 @@ export async function displayRightAnswers() {
             };
             const runOptions = {
                 isActive: isAutoRun,
+                isReady: question => cardControlsReady(question, lookup(question)),
                 interval: () => settings.autoAnswerInterval * 1000,
                 signal: run.controller.signal,
                 onProgress(processed, total) {
@@ -183,14 +184,10 @@ export async function displayRightAnswers() {
                 ? runAnswerCard(fillQuestion, runOptions)
                 : runAnswerList(questions, fillQuestion, runOptions));
             if (!isAutoRun()) return;
-            if (!blockedAt) {
-                await run.pencilAnimations?.[0].finished.catch(() => {});
-                if (!isAutoRun()) return;
-            }
             setAnswerMode(null);
             const result = `已填写 ${filled} 题，跳过 ${skipped} 题`;
             if (blockedAt) {
-                displayErrorNotification('自动答题已停止', [`无法切换到第 ${blockedAt} 题`, result]);
+                displayErrorNotification('自动答题已停止', [`第 ${blockedAt} 题未加载完整，请检查后重试`, result]);
             } else {
                 displaySuccessNotification(card ? '答题卡处理完成' : '试卷处理完成', result);
             }
@@ -432,17 +429,9 @@ export function syncAnswerButtons() {
 
     let counter = autoButton.querySelector('.ze-auto-answer-count');
     if (!counter) {
-        autoButton.innerHTML = `<span class="ze-auto-answer-pencil-wrap" aria-hidden="true">
-                <span class="ze-auto-answer-pencil-mark"></span>
-            </span>
-            <span>停止自动答题</span><span class="ze-auto-answer-count" id="ze-auto-answer-count" hidden></span>`;
-        autoButton.querySelector('.ze-auto-answer-pencil-wrap').prepend(createIcon(icons.pencil, {
-            class: 'ze-auto-answer-pencil',
-            width: 16,
-            height: 16,
-            'stroke-width': 1.6,
-            focusable: 'false',
-        }));
+        autoButton.innerHTML = `<span class="ze-auto-answer-bolt" aria-hidden="true"></span>
+            <span>停止自动答题</span><span class="ze-auto-answer-count" id="ze-auto-answer-count" hidden></span>
+            <span class="ze-auto-answer-track" aria-hidden="true"></span>`;
         autoButton.setAttribute('aria-label', '停止自动答题');
         counter = autoButton.querySelector('.ze-auto-answer-count');
     }
@@ -457,26 +446,15 @@ export function syncAnswerButtons() {
         counter.textContent = label;
         autoButton.setAttribute('aria-describedby', counter.id);
         autoButton.style.setProperty('--ze-answer-progress', processed / total);
-        const pencil = autoButton.querySelector('.ze-auto-answer-pencil');
-        if (!processed || !pencil.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
-
-        run.pencilAnimations?.forEach(animation => animation.cancel());
-        const mark = autoButton.querySelector('.ze-auto-answer-pencil-mark');
-        const timing = { duration: 620, easing: 'ease-out' };
-        run.pencilAnimations = [
-            pencil.animate([
-                { transform: 'translate(-1px, -2px) rotate(-12deg)' },
-                { transform: 'translate(0, 1px) rotate(4deg)', offset: 0.28 },
-                { transform: 'translate(3px, 0) rotate(-5deg)', offset: 0.72 },
-                { transform: 'none' }
-            ], timing),
-            mark.animate([
-                { transform: 'scaleX(0.08) rotate(-5deg)', opacity: 0.35 },
-                { transform: 'scaleX(0.08) rotate(-5deg)', offset: 0.28 },
-                { transform: 'scaleX(1) rotate(-5deg)', opacity: 1, offset: 0.72 },
-                { transform: 'scaleX(0.36) rotate(-5deg)', opacity: 0.65 }
-            ], timing)
-        ];
+        const bolt = autoButton.querySelector('.ze-auto-answer-bolt');
+        if (!processed || !bolt.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        run.boltAnimation?.cancel();
+        run.boltAnimation = bolt.animate([
+            { transform: 'none' },
+            { transform: 'translateY(-2px) scale(1.12) rotate(-9deg)', offset: 0.36 },
+            { transform: 'scale(.96) rotate(3deg)', offset: 0.75 },
+            { transform: 'none' }
+        ], { duration: 310, easing: 'ease-out' });
     }
 }
 
@@ -484,7 +462,7 @@ function setAnswerMode(mode) {
     clearTimeout(navigationTimer);
     answerRender++;
     autoAnswerRun?.controller.abort();
-    autoAnswerRun?.pencilAnimations?.forEach(animation => animation.cancel());
+    autoAnswerRun?.boltAnimation?.cancel();
     runtime.answerMode = mode;
     autoAnswerRun = mode === 'fill' ? { page: window.location.href, controller: new AbortController() } : undefined;
     syncAnswerButtons();

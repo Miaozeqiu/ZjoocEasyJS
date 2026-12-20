@@ -1,4 +1,4 @@
-import { createElement, Pencil } from 'lucide';
+import { createElement } from 'lucide';
 
 const DEFAULT_ATTRS = {
     width: 20,
@@ -21,5 +21,4 @@ export const icons = {
     links: [
         ['path', { 'stroke-width': 3.5, d: 'M9 7.5 12.6 4a5.2 5.2 0 0 1 7.4 7.4l-2.1 2.1M15 16.5 11.4 20A5.2 5.2 0 0 1 4 12.6l2.1-2.1M8.5 15.5l7-7' }],
     ],
-    pencil: Pencil,
 };

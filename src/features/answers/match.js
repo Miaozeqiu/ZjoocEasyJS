@@ -68,27 +68,42 @@ export function questionIdentity(question) {
     return { id, title: stem ? contentKey(stem) : '', options: optionKey(pageOptions(question)) };
 }
 
-export function createSubjectMatcher(subjects) {
-    const records = subjects.filter(Boolean).map(subject => ({
-        subject,
-        id: String(subject.id ?? ''),
-        title: htmlContentKey(subject.subjectName),
-        options: optionKey(subjectOptions(subject))
-    }));
+export function createSubjectLookup(subjects) {
+    const records = subjects.filter(Boolean).map(subject => {
+        const options = subjectOptions(subject);
+        return {
+            subject,
+            id: String(subject.id ?? ''),
+            title: htmlContentKey(subject.subjectName),
+            options: optionKey(options),
+            optionCount: options.length
+        };
+    });
 
     return question => {
         const identity = questionIdentity(question);
-        if (!identity) return undefined;
+        if (!identity) return {};
         const byId = identity.id ? records.filter(record => record.id === identity.id) : [];
         const candidates = byId.length ? byId : records.filter(record =>
             identity.title && record.title === identity.title && (!identity.id || !record.id)
         );
-        if (candidates.length > 1 && (!identity.options || candidates.some(record => !record.options))) {
-            return undefined;
-        }
+        if (!candidates.length) return {};
+        const ambiguous = candidates.length > 1 && (!identity.options || candidates.some(record => !record.options));
         const matches = candidates.filter(record =>
             !identity.options || !record.options || identity.options === record.options
         );
-        return matches.length === 1 ? matches[0].subject : undefined;
+        // The title may already match while only part of the choice list is mounted.
+        // Never use a partial match as the answer.
+        const match = !ambiguous && matches.length === 1 ? matches[0] : undefined;
+        return {
+            subject: match?.subject,
+            optionCount: match?.optionCount ?? Math.min(...candidates.map(record => record.optionCount)),
+            missingOptionText: !identity.options && candidates.every(record => record.options)
+        };
     };
+}
+
+export function createSubjectMatcher(subjects) {
+    const lookup = createSubjectLookup(subjects);
+    return question => lookup(question).subject;
 }

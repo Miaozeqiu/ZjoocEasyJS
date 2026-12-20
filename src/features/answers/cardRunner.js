@@ -40,23 +40,29 @@ function sameContent(first, second) {
     return first.question === second?.question && first.identity === second.identity && first.control === second.control;
 }
 
-async function waitForQuestion(number, previous, isActive) {
+function readyToFill(current, options) {
+    return options.isReady ? options.isReady(current.question) : Boolean(current.control);
+}
+
+async function waitForQuestion(number, previous, options) {
+    const { isActive, signal } = options;
     const deadline = Date.now() + NAVIGATION_TIMEOUT;
     let ready;
     while (isActive() && Date.now() < deadline) {
         const current = currentQuestion();
-        if (current?.number === number && !sameContent(previous, current)) {
+        if (current?.number === number && (!previous || !sameContent(previous, current))
+            && readyToFill(current, options)) {
             if (ready && sameContent(ready, current)) return current;
             ready = current;
         } else {
             ready = undefined;
         }
-        await wait(CHECK_INTERVAL);
+        await wait(CHECK_INTERVAL, signal);
     }
     return null;
 }
 
-async function nextControl(isActive) {
+async function nextControl(isActive, signal) {
     const deadline = Date.now() + NAVIGATION_TIMEOUT;
     while (isActive() && Date.now() < deadline) {
         const button = [...document.querySelectorAll('.question_btn button[type="button"]')]
@@ -64,32 +70,39 @@ async function nextControl(isActive) {
         if (!button || (!button.matches(':disabled, [aria-disabled="true"]') && button.checkVisibility?.() !== false)) {
             return button;
         }
-        await wait(CHECK_INTERVAL);
+        await wait(CHECK_INTERVAL, signal);
     }
     return null;
 }
 
-export async function runAnswerCard(fillQuestion, { isActive, interval, signal, onProgress }) {
+export async function runAnswerCard(fillQuestion, options) {
+    const { isActive, interval, signal, onProgress } = options;
     const numbers = cardItems().map(item => item.textContent.trim());
     let current = currentQuestion();
     let filled = 0;
     let skipped = 0;
-    if (!current || !numbers.includes(current.number) || new Set(numbers).size !== numbers.length) {
+    const initialNumber = current?.number ?? document.querySelector('.index_box li.show_select')?.textContent.trim();
+    if (!numbers.includes(initialNumber) || new Set(numbers).size !== numbers.length) {
         return { filled, skipped, blockedAt: numbers[0] ?? '?' };
     }
     onProgress(0, numbers.length);
 
     for (const [index, number] of numbers.entries()) {
         if (!isActive()) break;
-        if (current.number !== number) {
-            const next = index > 0 && current.number === numbers[index - 1] ? await nextControl(isActive) : undefined;
+        let previous;
+        if ((current?.number ?? initialNumber) !== number) {
+            const next = index > 0 && current.number === numbers[index - 1] ? await nextControl(isActive, signal) : undefined;
             if (!isActive()) break;
-            if (next === null || currentQuestion()?.number !== current.number) return { filled, skipped, blockedAt: number };
+            if (next === null || (current && currentQuestion()?.number !== current.number)) return { filled, skipped, blockedAt: number };
 
             const target = next ?? cardItems().find(item => item.textContent.trim() === number);
             if (!target) return { filled, skipped, blockedAt: number };
+            previous = current;
             target.click();
-            current = await waitForQuestion(number, current, isActive);
+        }
+        if (previous || !current || !readyToFill(current, options)) {
+            current = await waitForQuestion(number, previous, options);
+            if (!isActive()) break;
             if (!current) return { filled, skipped, blockedAt: number };
         }
 

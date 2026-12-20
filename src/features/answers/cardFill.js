@@ -1,6 +1,7 @@
 import { questionElements } from './match.js';
 
 const judgementLabels = new Map([['正确', 'YES'], ['错误', 'NO']]);
+const blankSelector = 'input:not([type]), input[type="text"], textarea';
 
 export function parseBlankAnswers(rawAnswer) {
     if (typeof rawAnswer !== 'string') return null;
@@ -23,7 +24,7 @@ export function parseBlankAnswers(rawAnswer) {
 export function fillCardBlanks(boxes, answers, isCurrent) {
     if (boxes.length !== answers.length) return false;
 
-    const fields = boxes.map(box => box.querySelectorAll('input:not([type]), input[type="text"], textarea'));
+    const fields = boxes.map(box => box.querySelectorAll(blankSelector));
     if (fields.some(group => group.length !== 1)) return false;
 
     let filled = false;
@@ -43,12 +44,36 @@ export function fillCardBlanks(boxes, answers, isCurrent) {
     return filled;
 }
 
-export async function fillCardChoices(question, rawAnswer, isCurrent) {
+function choiceInputs(question) {
     const cardOptions = questionElements(question, '.radio_content');
     const optionElements = cardOptions.length ? cardOptions : questionElements(question, '.common_test_option');
-    const options = optionElements.map(option =>
+    return optionElements.map(option =>
         option.querySelectorAll('input[type="radio"], input[type="checkbox"]')
     );
+}
+
+export function cardControlsReady(question, { subject, optionCount, missingOptionText }) {
+    if (subject && !subject.rightAnswer) return true;
+    if (Number(subject?.subjectType) === 7) {
+        const answers = parseBlankAnswers(subject.rightAnswer);
+        if (!answers?.length) return true;
+        const boxes = questionElements(question, '.blanks_box');
+        return boxes.length >= answers.length && boxes.every(box => box.querySelector(blankSelector));
+    }
+    if (missingOptionText) return false;
+    const answer = String(subject?.rightAnswer ?? '').trim().toUpperCase();
+    const letters = /^[A-Z](?:\s*,\s*[A-Z])*$/.test(answer) ? answer.split(/\s*,\s*/) : [];
+    if (!optionCount && !letters.length && !/^(?:YES|NO|正确|错误)$/.test(answer)) return true;
+    const options = choiceInputs(question);
+    // Without a list from the bank, at least wait for the last requested letter.
+    const minimum = optionCount || Math.max(2, ...letters.map(letter => letter.charCodeAt(0) - 64));
+    if (options.length < minimum || options.some(group => group.length !== 1)) return false;
+    if (options.some(([control]) => control.checked)) return true;
+    return options.every(([control]) => !control.matches(':disabled'));
+}
+
+export async function fillCardChoices(question, rawAnswer, isCurrent) {
+    const options = choiceInputs(question);
     if (!options.length || options.some(group => group.length !== 1)) return false;
 
     const controls = options.map(([control]) => control);

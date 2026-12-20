@@ -72,6 +72,8 @@ function makeCard(t, initialQuestion = 0) {
 
 test('显示答案只展示，自动答题逐题填写、切题、跳过并停在末题', async t => {
     const { document, question, visited, saved, nextClicks, submissions } = makeCard(t);
+    // Fill-in records can contain alternatives but don't render radio options.
+    runtime.cachedPaperSubjectList[0].subjectOptions = [{ optionContent: '备选答案' }];
     const input = question.querySelector('input');
     const events = [];
     for (const name of ['input', 'change']) input.addEventListener(name, () => events.push(name));
@@ -89,7 +91,8 @@ test('显示答案只展示，自动答题逐题填写、切题、跳过并停�
     assert.equal(document.querySelector('.showAnswerButton').textContent, '显示答案');
     const autoButton = document.querySelector('.autoAnswerButton');
     assert.equal(autoButton.getAttribute('aria-label'), '停止自动答题');
-    assert.ok(autoButton.querySelector('svg.ze-auto-answer-pencil[aria-hidden="true"]'));
+    assert.ok(autoButton.querySelector('.ze-auto-answer-bolt[aria-hidden="true"]'));
+    assert.ok(autoButton.querySelector('.ze-auto-answer-track[aria-hidden="true"]'));
     await wait(200);
     assert.equal(nextClicks(), 0);
     assert.equal(autoButton.querySelector('.ze-auto-answer-count').textContent, '1 / 4 题');
@@ -102,11 +105,96 @@ test('显示答案只展示，自动答题逐题填写、切题、跳过并停�
     assert.deepEqual([...saved.values()], ['样例答案', 'B', '']);
     assert.equal(question.querySelector('input').value, '第四题答案');
     assert.equal(autoButton.textContent, '自动答题');
-    assert.equal(autoButton.querySelector('.ze-auto-answer-pencil'), null);
+    assert.equal(autoButton.querySelector('.ze-auto-answer-bolt'), null);
+    assert.equal(autoButton.style.getPropertyValue('--ze-answer-progress'), '');
     assert.equal(question.querySelector('.answer')?.textContent, '第四题答案');
     assert.match(document.querySelector('#ze-notifications').textContent, /已填写 3 题，跳过 1 题/);
     assert.equal(nextClicks(), 3);
     assert.equal(submissions(), 0);
+});
+
+test('切到第六题后等待分批出现的选项，完整加载后只选择一次', async t => {
+    const { document, question, saved, submissions } = makeCard(t);
+    settings.autoAnswerInterval = 0;
+    const items = document.querySelectorAll('.index_box li');
+    items.forEach((item, index) => { item.textContent = String(index + 5); });
+    const choices = ['甲', '乙', '丙', '丁'];
+    const record = runtime.cachedPaperSubjectList[1];
+    record.subjectOptions = choices.map(optionContent => ({ optionContent }));
+    const clicks = [];
+    question.addEventListener('click', event => {
+        if (event.target.type === 'radio') clicks.push([event.target.value, question.querySelectorAll('input').length]);
+    });
+    const observer = new document.defaultView.MutationObserver(() => {
+        if (question.querySelector('.question_title')?.textContent !== record.subjectName) return;
+        observer.disconnect();
+        const area = question.querySelector('.question_content');
+        area.replaceChildren();
+        const append = index => {
+            const value = 'ABCD'[index];
+            area.insertAdjacentHTML('beforeend', `<div class="radio_content"><label class="el-radio">
+                <input type="radio" name="choice" value="${value}">${value}</label>
+                <div><i>.</i><p>${choices[index]}</p></div></div>`);
+        };
+        setTimeout(() => { append(0); append(1); }, 320);
+        setTimeout(() => { append(2); append(3); }, 560);
+    });
+    observer.observe(question, { childList: true });
+    t.after(() => observer.disconnect());
+    await toggleAnswers('fill');
+    assert.deepEqual(clicks, [['B', 4]]);
+    assert.equal(saved.get(1), 'B');
+    assert.equal(submissions(), 0);
+});
+
+test('第一题的输入框延迟出现时可以立即停止，不会在停止后补填', async t => {
+    const { document, question, nextClicks, submissions } = makeCard(t);
+    const input = question.querySelector('input');
+    const box = input.parentElement;
+    input.remove();
+    const running = toggleAnswers('fill');
+    await wait(200);
+    assert.equal(document.querySelector('.ze-auto-answer-count').textContent, '0 / 4 题');
+    await toggleAnswers('fill');
+    await running;
+    box.append(input);
+    assert.equal(input.value, '');
+    assert.equal(nextClicks(), 0);
+    assert.equal(submissions(), 0);
+});
+
+test('输入框未加载时停在原题并报告题号，不计为已处理', { timeout: 7500 }, async t => {
+    const { document, question, nextClicks, submissions } = makeCard(t);
+    question.querySelector('input').remove();
+    await toggleAnswers('fill');
+    const message = document.querySelector('[role="alert"]').textContent;
+    assert.match(message, /第 1 题未加载完整/);
+    assert.match(message, /已填写 0 题，跳过 0 题/);
+    assert.equal(nextClicks(), 0);
+    assert.equal(submissions(), 0);
+    assert.equal(runtime.answerMode, null);
+});
+
+test('处理一题闪电只弹一次，停止时清理动画，减少动态效果时仅更新进度', async t => {
+    const { document, window } = makeCard(t);
+    let animations = 0;
+    let cancellations = 0;
+    window.HTMLElement.prototype.animate = function () {
+        assert.ok(this.classList.contains('ze-auto-answer-bolt'));
+        animations++;
+        return { cancel() { cancellations++; } };
+    };
+    for (const reduced of [false, true]) {
+        window.matchMedia = () => ({ matches: reduced });
+        const running = toggleAnswers('fill');
+        await wait(50);
+        syncAnswerButtons();
+        assert.equal(animations, 1);
+        assert.equal(document.querySelector('.ze-auto-answer-count').textContent, '1 / 4 题');
+        await toggleAnswers('fill');
+        await running;
+        assert.equal(cancellations, 1);
+    }
 });
 
 test('答题卡与整页试卷使用同样的选择题答案便签', async t => {
