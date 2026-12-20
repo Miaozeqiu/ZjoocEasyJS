@@ -81,10 +81,6 @@ export function installNetworkHooks() {
         this._zeUrl = fullUrl;
         this._zeMethod = method;
 
-        if (fullUrl && fullUrl.hostname === 'www.zjooc.cn') {
-            localStorage.setItem('www.zjooc.cn_cookies', document.cookie);
-        }
-
         this._requestHeaders = {};
 
         if (!this._zeHooked) {

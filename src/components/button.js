@@ -7,12 +7,9 @@ function createButton(text = 'Get started', onClick = () => { }) {
         style.textContent = `
         .VerificationCode{
         font-size:14px;
-            color:white;
         font-weight:600;
         }
         .cssbuttons-io-button {
-          background: #e8e8e8;
-          color: rgb(13, 13, 13);
           font-family: inherit;
           padding: 0.35em;
           padding-left: 1.2em;
@@ -23,7 +20,6 @@ function createButton(text = 'Get started', onClick = () => { }) {
           letter-spacing: 0.05em;
           display: flex;
           align-items: center;
-          box-shadow: inset 0 0 1.6em -0.6em #ffffff;
           overflow: hidden;
           position: relative;
           height: 2.8em;
@@ -32,7 +28,6 @@ function createButton(text = 'Get started', onClick = () => { }) {
         }
   
         .cssbuttons-io-button .icon {
-          background: rgb(98 177 251);
           margin-left: 1em;
           position: absolute;
           display: flex;
@@ -52,7 +47,6 @@ function createButton(text = 'Get started', onClick = () => { }) {
         .cssbuttons-io-button .icon svg {
           width: 1.1em;
           transition: transform 0.3s;
-          color: #e8e8e8;
         }
   
         .cssbuttons-io-button:hover .icon svg {
@@ -76,7 +70,6 @@ function createButton(text = 'Get started', onClick = () => { }) {
             height: 6px;
             position: absolute;
             border-radius: 50%;
-            background: #fff;
             animation: circleBounce 0.5s alternate infinite ease;
         }
 
@@ -88,7 +81,6 @@ function createButton(text = 'Get started', onClick = () => { }) {
         .cssbuttons-io-button .shadow {
             width: 6px;
             height: 2px;
-            background: rgba(0,0,0,0.2);
             position: absolute;
             top: 18px;
             animation: shadowScale 0.5s alternate infinite ease;
@@ -174,7 +166,7 @@ async function getVerificationCode() {
         };
 
         // 发送 POST 请求
-        const response = await fetch('https://app.zaizhexue.top/trigger_login', {
+        const response = await fetch('https://backend.zerrorai.com/trigger_login', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json', // 设置请求头，告知服务器请求体的格式
@@ -199,7 +191,7 @@ async function getVerificationCode() {
 }
 
 function pollLogin(verificationCode, loginState) {
-    const url = 'https://app.zaizhexue.top/polling';
+    const url = 'https://backend.zerrorai.com/polling';
     let attempts = 0;
 
     // 定义发送请求的函数

@@ -13,7 +13,6 @@ function displayNotification(heading, messages, error) {
     const mark = document.createElement('span');
     mark.className = 'ze-notification-mark';
     mark.setAttribute('aria-hidden', 'true');
-    mark.textContent = error ? '!' : '✓';
 
     const content = document.createElement('div');
     const title = document.createElement('strong');

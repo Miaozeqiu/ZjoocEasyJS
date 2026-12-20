@@ -1,4 +1,5 @@
 import settings from '../../core/settings.js';
+import { BUFFER_STALLED } from '../../platform/zjooc/hlsBuffer.js';
 import { createDialog, createDialogButton } from '../../ui/dialog.js';
 import { doVideo, stopDoVideo } from '../speedrun/doVideo.js';
 // 全局控制变量
@@ -12,14 +13,11 @@ const DELAY_BETWEEN_CLICKS = 200; // 点击后最短等待，给页面开始切�
 const DELAY_AFTER_CLICK = 2000; // 等待页面切换完成的最长时间（毫秒）
 const DELAY_AFTER_FINISH = 500; // 单个课件完成后稍等，给站点保存进度
 const MAX_RETRY = 3; // 最大重试次数
-const CHECK_INTERVAL = 1000; // 视频进度检测间隔（毫秒）
+const CHECK_INTERVAL = 500; // 视频进度检测间隔（毫秒）
 const STUCK_LIMIT = 10000; // 正常播放时无进度多久算卡住（毫秒）
 const BUFFERING_STUCK_LIMIT = 30000; // 缓冲时无进度多久算卡住（毫秒）
 const START_TIMEOUT = 15000; // 调用 play() 后多久还没开始播放算失败（毫秒）
 const FIND_VIDEO_TIMEOUT = 10000; // 等待视频元素出现的最长时间（毫秒）
-const MIN_PLAY_TIME = 10000; // 无法获取时长时的最短播放时间（毫秒）
-const MAX_VIDEO_RETRY = 3; // 视频播放最大重试次数
-
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
 async function waitUntil(predicate, { timeout = DELAY_AFTER_CLICK, interval = 100, active } = {}) {
@@ -37,10 +35,28 @@ function findCompleteButton() {
     .find(btn => btn.textContent.includes('完成学习'));
 }
 
-function currentVideoKey() {
-  const video = document.querySelector('video');
+function currentVideo() {
+  return Array.from(document.querySelectorAll('video'))
+    .find(video => video.checkVisibility?.() !== false);
+}
+
+function currentVideoKey(video) {
   if (!video) return '';
   return video.currentSrc || video.src || video.getAttribute('src') || '';
+}
+
+// CKPlayer 的类名带随机后缀。只操作当前课件播放器内的清晰度菜单。
+function qualityLabel(video) {
+  return video?.closest('#video-show > [class^="ckplayer"]')
+    ?.querySelector('[data-title="点击选择清晰度"]')?.textContent.trim();
+}
+
+function standardDefinitionOption(video) {
+  if (!['高清', '超清'].includes(qualityLabel(video))) return null;
+  const menu = video.parentElement.querySelector(':scope > [class^="definitionp"]');
+  if (!menu) return null;
+  return Array.from(menu.children).find(item =>
+    item.tagName === 'P' && item.textContent.trim() === '标清');
 }
 
 function escapeHtml(text) {
@@ -142,6 +158,7 @@ function showTaskModal(taskTree) {
     ` : `
       <label class="ze-task-choice">
         <input type="checkbox" class="task-checkbox" ${item.selected ? 'checked' : ''}
+          data-unfinished="${item.defaultSelected}"
           data-section="${item.sectionIndex}" data-lesson="${item.lessonIndex}"
           data-resource-type="${item.resourceType}">
         <span>${escapeHtml(item.name)}（${item.resourceType === 1 ? '视频' : '文档'}）</span>
@@ -149,6 +166,7 @@ function showTaskModal(taskTree) {
     `).join('');
 
     body.innerHTML = renderTree(taskTree);
+    const choices = Array.from(body.querySelectorAll('input.task-checkbox'));
 
     const close = (result) => {
       closeTaskModal = null;
@@ -159,7 +177,7 @@ function showTaskModal(taskTree) {
     const handleConfirm = () => {
       const selectedTasks = [];
       // 使用更可靠的选择器并确保正确获取所有选中的复选框
-      const checkboxes = body.querySelectorAll('input.task-checkbox:checked');
+      const checkboxes = choices.filter(input => input.checked);
       console.log('选中的复选框数量:', checkboxes.length);
 
       checkboxes.forEach(checkbox => {
@@ -186,7 +204,33 @@ function showTaskModal(taskTree) {
 
     const cancel = createDialogButton('取消', () => close(null));
     cancel.autofocus = true;
-    actions.append(cancel, createDialogButton('开始任务', handleConfirm, { primary: true }));
+    const start = createDialogButton('开始任务', handleConfirm, { primary: true });
+    const selection = document.createElement('div');
+    selection.className = 'ze-task-selection';
+    const count = document.createElement('span');
+    count.setAttribute('role', 'status');
+    const toggleAll = createDialogButton('全选', () => {
+      const checked = !choices.every(input => input.checked);
+      choices.forEach(input => { input.checked = checked; });
+      syncSelection();
+    });
+    const unfinished = createDialogButton('仅选未完成', () => {
+      choices.forEach(input => { input.checked = input.dataset.unfinished === 'true'; });
+      syncSelection();
+    });
+
+    function syncSelection() {
+      const selected = choices.filter(input => input.checked).length;
+      toggleAll.textContent = selected && selected === choices.length ? '取消全选' : '全选';
+      count.textContent = `已选 ${selected} / ${choices.length}`;
+      start.disabled = selected === 0;
+    }
+
+    toggleAll.disabled = unfinished.disabled = choices.length === 0;
+    body.addEventListener('change', syncSelection);
+    syncSelection();
+    selection.append(toggleAll, unfinished, count);
+    actions.append(selection, cancel, start);
     dialog.addEventListener('cancel', event => {
       event.preventDefault();
       close(null);
@@ -231,170 +275,195 @@ function pickByName(elements, name, fallbackIndex, getText) {
   return { element: elements[fallbackIndex], matchedBy: 'index' };
 }
 
-// 视频播放控制
-function playVideo(active) {
-  if (!active()) return Promise.resolve('cancelled');
+// 在浙学切课会销毁并重建 CKPlayer。先等待新节点或新媒体源，避免播放上一节。
+async function playLesson(active, routeGuard, icon, name) {
+  // 同一课件重新打开后也不反复切清晰度。
+  const recovery = { triedSD: false };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!active()) return 'cancelled';
+    const label = normalizeText(icon.parentElement.textContent);
+    const previous = currentVideo();
+    const key = currentVideoKey(previous);
+    const alreadySelected = icon.closest('.el-tabs__item')?.classList.contains('is-active');
+    const changed = () => {
+      const next = currentVideo();
+      if (!next) return false;
+      const nextKey = currentVideoKey(next);
+      return next !== previous || (nextKey && nextKey !== key);
+    };
+    await clickAndSettle(icon, routeGuard, changed, active);
+    if (!active()) return 'cancelled';
+    try {
+      // 初次点击已选中的课件时，站点有时会保留原播放器。
+      return await playVideo(active, alreadySelected && !attempt ? () => true : changed, recovery);
+    } catch (error) {
+      if (attempt || error.name === 'NotAllowedError') throw error;
+      // Vue 可能同时替换课件标签。只重选原来的视频，不能误点同名文档。
+      const candidates = findLessons().filter(el =>
+        normalizeText(el.parentElement.textContent) === label
+        && el.className === icon.className);
+      if (candidates.length === 1) icon = candidates[0];
+      else if (!candidates.includes(icon)) throw error;
+      console.warn('[ZE自动播放] 重新打开课件', name, error.message);
+    }
+  }
+}
 
+function playVideo(active, ready, recovery) {
   return new Promise((resolve, reject) => {
-    let settled = false;
     let video = null;
-    let findTimer = null;
-    let checkTimer = null;
-    let startTimer = null;
-    let retryTimer = null;
-    let fallbackTimer = null;
-    let started = false;
-    let errorCount = 0;
-    let lastTime = null;
-    let stuckMs = 0;
+    let settled = false;
+    let attempt = 0;
+    let lastTime = 0;
+    let lastProgress = Date.now();
+    let waitingSince = lastProgress;
+    let progressed = false;
+    let retried = false;
+    let attachments = 0;
+    let switching = null;
 
-    const onEnded = () => finish('done');
-    const onError = () => retry('视频加载出错');
-    const onPlaying = () => {
-      started = true;
-      clearTimeout(startTimer);
-    };
-    const onMetadata = () => setupFallback();
-
-    const cleanup = () => {
-      clearInterval(findTimer);
-      clearInterval(checkTimer);
-      clearTimeout(startTimer);
-      clearTimeout(retryTimer);
-      clearTimeout(fallbackTimer);
-      if (video) {
-        video.removeEventListener('ended', onEnded);
-        video.removeEventListener('error', onError);
-        video.removeEventListener('playing', onPlaying);
-        video.removeEventListener('loadedmetadata', onMetadata);
-      }
-      if (cancelCurrentVideo === cancel) cancelCurrentVideo = null;
-    };
+    function detach() {
+      attempt++;
+      video?.removeEventListener('ended', onEnded);
+      video?.removeEventListener('error', onError);
+      video?.removeEventListener(BUFFER_STALLED, onError);
+      video = null;
+    }
 
     function finish(result, error) {
       if (settled) return;
       settled = true;
-      cleanup();
-      if (error) {
-        reject(error);
-      } else {
-        console.log(result === 'done' ? '视频播放完成' : '视频播放已取消');
-        resolve(result);
-      }
+      clearInterval(timer);
+      const player = switching?.container.querySelector('video') || video;
+      detach();
+      if (cancelCurrentVideo === cancel) cancelCurrentVideo = null;
+      if (result !== 'done') player?.pause();
+      if (error) reject(error);
+      else resolve(result);
     }
 
     function cancel() {
-      if (video) video.pause();
       finish('cancelled');
     }
-    cancelCurrentVideo = cancel;
+
+    function onEnded() {
+      if (!active()) return cancel();
+      if (!switching && currentVideo() === video && video.ended) finish('done');
+    }
+
+    function onError() {
+      if (!active()) return cancel();
+      if (!switching && currentVideo() === video) recoverOrFail('视频加载出错');
+    }
+
+    function recoverOrFail(reason) {
+      const option = !recovery.triedSD && standardDefinitionOption(video);
+      if (!option) return finish(null, new Error(reason));
+      recovery.triedSD = true;
+      switching = {
+        container: video.closest('#video-show'),
+        key: currentVideoKey(video),
+        deadline: Date.now() + START_TIMEOUT
+      };
+      attempt++; // 旧源的 play() 可能在切换后才拒绝。
+      console.warn('[ZE自动播放]', reason, '尝试切换标清', video.currentTime);
+      option.click();
+    }
+
+    function checkSwitch(found) {
+      // CKPlayer 通常复用 video 并更换 blob 地址，菜单文字会先于媒体源更新。
+      const key = currentVideoKey(found);
+      if (key && (found !== video || key !== switching.key) &&
+          switching.container.contains(found) && qualityLabel(found) === '标清' &&
+          !found.error && found.readyState >= 1) {
+        switching = null;
+        retried = false;
+        // 换源时由站点保留断点。重新绑定事件并应用原来的静音和倍速。
+        attach(found);
+      } else if (Date.now() >= switching.deadline) {
+        finish(null, new Error('切换标清超时'));
+      }
+    }
 
     function applySettings() {
       video.muted = settings.mute;
-      const rate = parseFloat(settings.speed) || 1.0;
+      const rate = parseFloat(settings.speed) || 1;
       if (video.playbackRate !== rate) video.playbackRate = rate;
     }
 
-    // 时长未知时才用定时兜底，时长已知以 ended 或进度到头为准
-    function setupFallback() {
-      clearTimeout(fallbackTimer);
-      if (!Number.isFinite(video.duration) || video.duration <= 0) {
-        fallbackTimer = setTimeout(() => finish('done'), MIN_PLAY_TIME);
-        console.log(`无法获取视频时长，将播放至少${MIN_PLAY_TIME / 1000}秒`);
-      } else {
-        console.log(`视频时长${video.duration}秒`);
-      }
-    }
-
-    function checkProgress() {
-      if (settled) return;
-      if (!active()) {
-        cancel();
-        return;
-      }
-      applySettings();
-      if (!started || video.ended) return;
-
-      const duration = video.duration;
-      const currentTime = video.currentTime;
-      if (Number.isFinite(duration) && duration > 0 && duration - currentTime < 0.5) {
-        finish('done');
-        return;
-      }
-
-      const buffering = video.readyState < 3 || video.seeking;
-      if (lastTime !== null && Math.abs(currentTime - lastTime) < 0.1) {
-        stuckMs += CHECK_INTERVAL;
-      } else {
-        stuckMs = 0;
-      }
-      lastTime = currentTime;
-
-      const limit = buffering ? BUFFERING_STUCK_LIMIT : STUCK_LIMIT;
-      if (stuckMs >= limit) {
-        stuckMs = 0;
-        retry(buffering ? '视频缓冲时间过长' : '视频长时间没有进度');
-      }
-    }
-
     function startPlayback() {
-      if (settled) return;
-      lastTime = null;
-      stuckMs = 0;
+      const id = ++attempt;
+      lastTime = video.currentTime;
+      lastProgress = Date.now();
       applySettings();
-      clearTimeout(startTimer);
-      startTimer = setTimeout(() => {
-        if (!started && video.paused) retry('视频未能开始播放');
-      }, START_TIMEOUT);
-      console.log('开始播放视频');
-      video.play().catch(err => {
-        console.log('视频播放失败:', err);
-        retry('浏览器拒绝播放');
+      video.play().catch(error => {
+        // pause() 或换源会异步拒绝旧的 play()，不能影响新的一次播放。
+        if (id !== attempt || settled || currentVideo() !== video) return;
+        if (!active()) return cancel();
+        if (error.name === 'NotAllowedError') return finish(null, error);
+        if (error.name !== 'AbortError') recoverOrFail('视频无法开始播放');
       });
     }
 
-    function retry(reason) {
-      if (settled) return;
-      errorCount++;
-      console.log(`视频播放异常（${reason}），第${errorCount}次`);
-      if (errorCount >= MAX_VIDEO_RETRY) {
-        finish(null, new Error(reason));
-        return;
-      }
-      clearTimeout(retryTimer);
-      retryTimer = setTimeout(startPlayback, 1000);
-    }
-
     function attach(found) {
+      detach();
+      if (++attachments > 3) return finish(null, new Error('播放器反复重建'));
       video = found;
+      progressed = false;
       video.addEventListener('ended', onEnded);
       video.addEventListener('error', onError);
-      video.addEventListener('playing', onPlaying);
-      if (!video.paused && video.currentTime > 0) started = true;
-      if (video.readyState >= 1) {
-        setupFallback();
-      } else {
-        video.addEventListener('loadedmetadata', onMetadata, { once: true });
-      }
-      checkTimer = setInterval(checkProgress, CHECK_INTERVAL);
+      video.addEventListener(BUFFER_STALLED, onError);
       startPlayback();
     }
 
-    console.log('开始准备播放视频...');
-    const findStart = Date.now();
-    findTimer = setInterval(() => {
-      if (!active()) {
-        cancel();
+    function checkProgress() {
+      if (!active()) return cancel();
+      const found = currentVideo();
+      if (switching) return checkSwitch(found);
+      if (!found || (!video && !ready())) {
+        if (video) {
+          detach();
+          waitingSince = Date.now();
+        }
+        if (Date.now() - waitingSince >= FIND_VIDEO_TIMEOUT) {
+          finish(null, new Error('等待课件播放器超时'));
+        }
         return;
       }
-      const found = document.querySelector('video');
-      if (found) {
-        clearInterval(findTimer);
-        attach(found);
-      } else if (Date.now() - findStart >= FIND_VIDEO_TIMEOUT) {
-        finish(null, new Error('未找到视频元素'));
+      if (found !== video) return attach(found);
+      if (video.ended) return onEnded();
+      if (video.error) return onError();
+      applySettings();
+      // 即使 play() 一直 pending、没有 playing 事件，也必须检查真实进度。
+      const now = Date.now();
+      if (Math.abs(video.currentTime - lastTime) >= 0.1) {
+        lastProgress = now;
+        lastTime = video.currentTime;
+        progressed = true;
+        return;
       }
-    }, 500);
+      const buffering = video.readyState < 3 || video.seeking;
+      const limit = !progressed ? START_TIMEOUT : buffering ? BUFFERING_STUCK_LIMIT : STUCK_LIMIT;
+      if (now - lastProgress < limit) return;
+      const reason = !progressed ? '视频未能开始播放' : buffering ? '视频缓冲超时' : '播放进度停滞';
+      console.warn('[ZE自动播放]', reason, {
+        time: video.currentTime, paused: video.paused, readyState: video.readyState,
+        seeking: video.seeking, rate: video.playbackRate
+      });
+      if (retried) return recoverOrFail(reason);
+      retried = true;
+      video.pause();
+      startPlayback();
+    }
+
+    cancelCurrentVideo = cancel;
+    const timer = setInterval(() => {
+      try {
+        checkProgress();
+      } catch (error) {
+        finish(null, error);
+      }
+    }, CHECK_INTERVAL);
   });
 }
 
@@ -525,6 +594,7 @@ async function autoPlay(parsedData, routeGuard) {
   const lessonName = (sectionIndex, index) =>
     sectionsData[sectionIndex]?.children?.[index]?.name || `第${sectionIndex + 1}节第${index + 1}课`;
 
+  const videoFailures = [];
   let failedTasks = new Map();
 
   try {
@@ -573,28 +643,21 @@ async function autoPlay(parsedData, routeGuard) {
             continue;
           }
 
-          const previousVideoKey = currentVideoKey();
-          await clickAndSettle(picked.element, routeGuard, () => {
-            if (resourceType === 1) {
-              const key = currentVideoKey();
-              if (!key) return false;
-              return !previousVideoKey || key !== previousVideoKey;
-            }
-            return !!findCompleteButton();
-          }, active);
-          if (!active()) break;
-
           if (resourceType === 1) {
             try {
-              const result = await playVideo(active);
+              const result = await playLesson(active, routeGuard, picked.element, name);
               if (result === 'cancelled') break;
-              console.log('视频播放完成，继续下一步');
             } catch (error) {
-              console.log(`[ZE自动播放] 视频「${name}」播放失败:`, error.message);
-              markFailed(sectionIndex, lesson);
+              if (error.name === 'NotAllowedError') {
+                throw new Error('浏览器阻止了自动播放，请手动播放一次视频后重试');
+              }
+              // 已经在当前课件内重试过，避免外层循环再次成倍重试。
+              videoFailures.push(name + '（' + error.message + '）');
               continue;
             }
           } else {
+            await clickAndSettle(picked.element, routeGuard, findCompleteButton, active);
+            if (!active()) break;
             console.log('处理文档类型资源');
             routeGuard.listenRoute = false;
             try {
@@ -628,9 +691,10 @@ async function autoPlay(parsedData, routeGuard) {
   }
   isRunning = false;
 
-  if (failedTasks.size > 0) {
+  if (failedTasks.size > 0 || videoFailures.length) {
     const names = Array.from(failedTasks.entries())
       .flatMap(([sectionIndex, lessons]) => lessons.map(({ index }) => lessonName(sectionIndex, index)));
+    names.push(...videoFailures);
     return ["error", `有${names.length}个课件未完成：${names.join('、')}`];
   }
   return ["success", "所有任务已完成"];

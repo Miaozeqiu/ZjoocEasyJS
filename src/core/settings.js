@@ -1,3 +1,5 @@
+import { readSetting, writeSetting } from './storage.js';
+
 class Settings {
     static STORAGE_KEY_TOKEN = 'floating_window_token';
     static STORAGE_KEY_POSITION = 'floating_window_position';
@@ -10,85 +12,93 @@ class Settings {
     static STORAGE_KEY_AUTO_ANSWER_INTERVAL = 'auto_answer_interval_seconds';
 
     static get autoAnswerInterval() {
-      const stored = localStorage.getItem(this.STORAGE_KEY_AUTO_ANSWER_INTERVAL);
+      const stored = readSetting(this.STORAGE_KEY_AUTO_ANSWER_INTERVAL);
       const seconds = Number(stored);
-      return stored?.trim() && Number.isFinite(seconds) && seconds >= 0 ? seconds : 3;
+      return stored?.trim() && Number.isFinite(seconds) && seconds >= 0 ? Math.round(seconds) : 3;
     }
 
     static set autoAnswerInterval(seconds) {
       if (Number.isFinite(seconds) && seconds >= 0) {
-        localStorage.setItem(this.STORAGE_KEY_AUTO_ANSWER_INTERVAL, String(seconds));
+        writeSetting(this.STORAGE_KEY_AUTO_ANSWER_INTERVAL, String(Math.round(seconds)));
       }
     }
     
     static get createTime() {
-      return localStorage.getItem(this.STORAGE_KEY_CREATE_TIME);
+      return readSetting(this.STORAGE_KEY_CREATE_TIME);
     }
     static set createTime(value) {
-      localStorage.setItem(this.STORAGE_KEY_CREATE_TIME, value);
+      writeSetting(this.STORAGE_KEY_CREATE_TIME, value);
     }
 
     static get speedRun() {
-      return localStorage.getItem(this.STORAGE_KEY_DO_VIDEO) === 'true';
+      return readSetting(this.STORAGE_KEY_DO_VIDEO) === 'true';
     }
     static set speedRun(value) {
-      localStorage.setItem(this.STORAGE_KEY_DO_VIDEO, value.toString());
+      writeSetting(this.STORAGE_KEY_DO_VIDEO, value.toString());
     }
 
     // 直接访问用户名
     static get username() {
-      return localStorage.getItem(this.STORAGE_KEY_USERNAME);
+      return readSetting(this.STORAGE_KEY_USERNAME);
     }
     static set username(value) {
-      localStorage.setItem(this.STORAGE_KEY_USERNAME, value);
+      writeSetting(this.STORAGE_KEY_USERNAME, value);
     }
 
     static get userId() {
-      return localStorage.getItem(this.STORAGE_KEY_USER_ID);
+      return readSetting(this.STORAGE_KEY_USER_ID);
     }
     static set userId(value) {
       if (value == null || value === '') {
-        localStorage.removeItem(this.STORAGE_KEY_USER_ID);
+        writeSetting(this.STORAGE_KEY_USER_ID, null);
         return;
       }
-      localStorage.setItem(this.STORAGE_KEY_USER_ID, String(value));
+      writeSetting(this.STORAGE_KEY_USER_ID, String(value));
     }
   
     // 直接访问 token
     static get token() {
-      return localStorage.getItem(this.STORAGE_KEY_TOKEN);
+      return readSetting(this.STORAGE_KEY_TOKEN);
     }
   
     static set token(value) {
-      localStorage.setItem(this.STORAGE_KEY_TOKEN, value);
+      writeSetting(this.STORAGE_KEY_TOKEN, value);
     }
   
     // 直接访问浮动窗口位置
     static get position() {
-      const position = localStorage.getItem(this.STORAGE_KEY_POSITION);
-      return position ? JSON.parse(position) : { left: 0, top: 0 }; // 默认位置
+      const saved = readSetting(this.STORAGE_KEY_POSITION);
+      if (saved) {
+        try {
+          const position = JSON.parse(saved);
+          if (Number.isFinite(position?.left) && Number.isFinite(position?.top)) return position;
+        } catch {
+          // 旧版坐标损坏时仍需允许用户打开并重新拖动面板。
+        }
+      }
+      return { left: 0, top: 0 };
     }
   
     static set position(value) {
-      localStorage.setItem(this.STORAGE_KEY_POSITION, JSON.stringify(value));
+      writeSetting(this.STORAGE_KEY_POSITION, JSON.stringify(value));
     }
   
     // 直接访问视频倍速
     static get speed() {
-      return localStorage.getItem(this.STORAGE_KEY_SPEED) || "1"; // 默认倍速为1.0
+      return readSetting(this.STORAGE_KEY_SPEED) || "1"; // 默认倍速为1.0
     }
   
     static set speed(value) {
-      localStorage.setItem(this.STORAGE_KEY_SPEED,  String(value));
+      writeSetting(this.STORAGE_KEY_SPEED,  String(value));
     }
   
     // 直接访问是否静音
     static get mute() {
-      return localStorage.getItem(this.STORAGE_KEY_MUTE) === 'true';
+      return readSetting(this.STORAGE_KEY_MUTE) === 'true';
     }
   
     static set mute(value) {
-      localStorage.setItem(this.STORAGE_KEY_MUTE, value.toString());
+      writeSetting(this.STORAGE_KEY_MUTE, value.toString());
     }
   }
   export default Settings;

@@ -1,3 +1,5 @@
+import { pluginIcon } from '../assets/pluginIcon.js';
+
 let nextDialogId = 0;
 
 export function createDialog(title) {
@@ -14,7 +16,11 @@ export function createDialog(title) {
     body.className = 'ze-dialog-body';
     const actions = document.createElement('div');
     actions.className = 'ze-dialog-actions';
-    dialog.append(heading, body, actions);
+    const header = document.createElement('div');
+    header.className = 'ze-dialog-header';
+    header.append(heading);
+    header.insertAdjacentHTML('afterbegin', pluginIcon);
+    dialog.append(header, body, actions);
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
 
     return { dialog, heading, body, actions };

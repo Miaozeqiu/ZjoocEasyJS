@@ -25,7 +25,7 @@ export function checkRightAnswer(obj) {
 export async function uploadOriginalJson() {
     console.log(runtime.paperData);
     try {
-        const response = await fetch('https://app.zaizhexue.top/upload', {
+        const response = await fetch('https://backend.zerrorai.com/upload', {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -43,7 +43,7 @@ export async function fetchOriginalJson(id, needData = true) {
     try {
         console.log("正在发请求");
         const token = settings.token;
-        const response = await fetch(`https://app.zaizhexue.top/originalJson?id=${id}&need_data=${needData}&token=${token}`);
+        const response = await fetch(`https://backend.zerrorai.com/originalJson?id=${id}&need_data=${needData}&token=${token}`);
         if (!response.ok) {
             throw new Error(`Error: ${response.statusText}`);
         }

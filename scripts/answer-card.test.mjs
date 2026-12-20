@@ -28,7 +28,7 @@ function makeCard(t, initialQuestion = 0) {
     globalThis.window = window;
     globalThis.document = document;
     settings.token = 'fixture';
-    settings.autoAnswerInterval = 0.4;
+    settings.autoAnswerInterval = 1;
     const subjects = [
         { id: 'one', subjectName: '第一题', subjectType: 7, rightAnswer: '[["样例答案","备选答案"]]' },
         { id: 'two', subjectName: '第二题', subjectType: 1, rightAnswer: 'B' },
@@ -175,7 +175,7 @@ function makeWholePaper(t, kind = 'exam') {
     globalThis.window = window;
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: window.localStorage });
     settings.token = 'fixture';
-    settings.autoAnswerInterval = 0.18;
+    settings.autoAnswerInterval = 1;
     const paper = { data: { id, paperName: '本地整页试卷', paperSubjectList: [
         { subjectName: '单选题干', subjectType: 1, rightAnswer: 'B',
             subjectOptions: [{ optionContent: '第一项' }, { optionContent: '第二项' }] },
@@ -301,15 +301,17 @@ test('整页作业仅在作答页存在可编辑题目时显示入口', t => {
     assert.equal(canAutoAnswer(), false);
 });
 
-test('答题间隔默认 3 秒、持久化小数，并可在等待期间立即停止', { timeout: 2000 }, async t => {
+test('答题间隔默认 3 秒、旧值和新值都取整，并可在等待期间立即停止', { timeout: 2000 }, async t => {
     const { question, nextClicks } = makeCard(t);
     const key = settings.STORAGE_KEY_AUTO_ANSWER_INTERVAL;
     localStorage.removeItem(key);
     assert.equal(settings.autoAnswerInterval, 3);
+    localStorage.setItem(key, '2.4');
+    assert.equal(settings.autoAnswerInterval, 2);
     settings.autoAnswerInterval = 2.5;
-    assert.equal(localStorage.getItem(key), '2.5');
+    assert.equal(localStorage.getItem(key), '3');
     settings.autoAnswerInterval = -1;
-    assert.equal(settings.autoAnswerInterval, 2.5);
+    assert.equal(settings.autoAnswerInterval, 3);
     settings.autoAnswerInterval = 60;
     const running = toggleAnswers('fill');
     await wait(50);

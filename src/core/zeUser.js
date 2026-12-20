@@ -13,7 +13,7 @@ export async function fetchZeUser(token) {
     if (!token) {
         return null;
     }
-    const response = await fetch('https://app.zaizhexue.top/api/user/info', {
+    const response = await fetch('https://backend.zerrorai.com/api/user/info', {
         headers: {
             Authorization: `Bearer ${String(token).split('|')[0]}`,
         },

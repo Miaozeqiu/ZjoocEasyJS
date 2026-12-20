@@ -1,9 +1,9 @@
 import getCourseId from '../../platform/zjooc/getCourseId.js';
+import { createDialog, createDialogButton } from '../../ui/dialog.js';
 import { md5 } from './md5.js';
 
 let isDoVideoRunning = false;
 let doVideoModal = null;
-let doVideoStyle = null;
 
 function createTimestamp(length = 32) {
     const chars = 'ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz2345678';
@@ -59,77 +59,46 @@ async function getVideoMsg(courseId) {
 }
 
 function createDoVideoModal() {
-    doVideoStyle = document.createElement('style');
-    doVideoStyle.setAttribute('data-for', 'do-video-modal');
-    doVideoStyle.textContent = `
-    .do-video-modal {
-      position: fixed;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      background: white;
-      padding: 20px;
-      border-radius: 8px;
-      box-shadow: 0 0 10px rgba(0,0,0,0.3);
-      z-index: 9999;
-      width: 400px;
-      height: 200px;
-      text-align: center;
-      font-family: Arial, sans-serif;
-      overflow: auto;
-    }
-    .do-video-spinner {
-      border: 4px solid #f3f3f3;
-      border-top: 4px solid #3498db;
-      border-radius: 50%;
-      width: 30px;
-      height: 30px;
-      animation: spin 2s linear infinite;
-      margin: 15px auto;
-    }
-    @keyframes spin {
-      0% { transform: rotate(0deg); }
-      100% { transform: rotate(360deg); }
-    }
-    .do-video-actions { margin-top: 15px; }
-    .do-video-progress { margin: 10px 0; font-size: 14px; color: #333; }
-    .do-video-current { margin: 5px 0; font-size: 12px; color: #666; word-break: break-all; }
-  `;
-    document.head.appendChild(doVideoStyle);
-
-    doVideoModal = document.createElement('div');
-    doVideoModal.className = 'do-video-modal';
-    doVideoModal.innerHTML = `
-    <h3>正在完成课程</h3>
-    <div class="do-video-spinner"></div>
-    <div class="do-video-progress" id="do-video-progress">准备中...</div>
-    <div class="do-video-current" id="do-video-current"></div>
-  `;
-    document.body.appendChild(doVideoModal);
+    closeDoVideoModal();
+    doVideoModal = createDialog('正在完成课程');
+    const { dialog, body } = doVideoModal;
+    body.innerHTML = `
+        <p id="do-video-progress">准备中…</p>
+        <progress class="ze-dialog-progress" aria-label="课件完成进度"></progress>
+        <p id="do-video-current"></p>
+    `;
+    document.body.append(dialog);
+    dialog.show();
 }
 
 function updateDoVideoProgress(current, total, currentName) {
     if (!doVideoModal) {
         return;
     }
-    const progressElement = doVideoModal.querySelector('#do-video-progress');
-    const currentElement = doVideoModal.querySelector('#do-video-current');
-    const progress = total ? (current / total) * 100 : 0;
-    const filled = Math.floor(progress / 10);
-    const bar = '#'.repeat(filled) + '-'.repeat(10 - filled);
-    progressElement.textContent = `进度: ${current}/${total} ${bar} [${Math.floor(progress)}%]`;
-    currentElement.textContent = `当前: ${currentName}`;
+    const { body } = doVideoModal;
+    const progress = body.querySelector('progress');
+    progress.max = total || 1;
+    progress.value = current;
+    body.querySelector('#do-video-progress').textContent = `进度 ${current} / ${total}`;
+    body.querySelector('#do-video-current').textContent = currentName;
 }
 
 function closeDoVideoModal() {
     if (doVideoModal) {
-        doVideoModal.remove();
+        doVideoModal.dialog.close();
         doVideoModal = null;
     }
-    if (doVideoStyle) {
-        doVideoStyle.remove();
-        doVideoStyle = null;
-    }
+}
+
+function showDoVideoResult(title, ...messages) {
+    const { heading, body, actions } = doVideoModal;
+    heading.textContent = title;
+    body.replaceChildren(...messages.map(message => {
+        const line = document.createElement('p');
+        line.textContent = message;
+        return line;
+    }));
+    actions.append(createDialogButton('关闭', closeDoVideoModal, { primary: true }));
 }
 
 export function stopDoVideo() {
@@ -182,29 +151,14 @@ export async function doVideo() {
         }
 
         if (doVideoModal && isDoVideoRunning) {
-            doVideoModal.innerHTML = `
-        <h3>完成</h3>
-        <p>所有课程都已完成！</p>
-        <p>共完成 ${videoCount} 个课程</p>
-        <div class="do-video-actions">
-          <button id="do-video-close-btn">关闭</button>
-        </div>
-      `;
-            doVideoModal.querySelector('#do-video-close-btn').addEventListener('click', closeDoVideoModal);
+            showDoVideoResult('课程已完成', `共完成 ${videoCount} 个课件`);
         }
 
         isDoVideoRunning = false;
         return true;
     } catch (error) {
         if (doVideoModal && isDoVideoRunning) {
-            doVideoModal.innerHTML = `
-        <h3>错误</h3>
-        <p>执行失败: ${error.message}</p>
-        <div class="do-video-actions">
-          <button id="do-video-close-btn">关闭</button>
-        </div>
-      `;
-            doVideoModal.querySelector('#do-video-close-btn').addEventListener('click', closeDoVideoModal);
+            showDoVideoResult('执行失败', error.message);
         }
         isDoVideoRunning = false;
         throw error;

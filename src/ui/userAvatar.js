@@ -22,6 +22,7 @@ export function createUserAvatar({ userId, name, size = 40 } = {}) {
     wrap.innerHTML = blobatar(avatarSeed({ userId, name }), {
         size,
         background: 'circle',
+        palette: { bg: 'var(--ze-paper)', head: 'var(--ze-green-bold)', eye: 'var(--ze-ink)' },
         title: name || '',
     });
     return wrap;
