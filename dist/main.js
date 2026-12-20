@@ -435,13 +435,13 @@
     const svg = wrap.firstElementChild;
     return svg.classList.add("ze-link-icon"), svg;
   }
-  const answerNoteSelector = ".ze-answer-note, .ze-blank-answer-summary, .ze-tiku-credit.modified", examRoute = /\/exam\/do\/([^/]+)\/?$/, examBlankInput = '.el-input > input.el-input__inner:is([type="text"], :not([type]))';
+  const answerNoteSelector = ".ze-answer-note, .ze-blank-answer-summary, .ze-tiku-credit.modified", wholePaperRoute = /\/(?:exam|homework)\/do\/([^/]+)\/?$/, paperBlankInput = '.el-input > input.el-input__inner:is([type="text"], :not([type]))';
   let matchCurrentQuestion, navigationTimer, autoAnswerRun, answerRender = 0;
   function selectedCardNumber() {
     return document.querySelector(".index_box .show_select")?.textContent.trim();
   }
-  function currentPaperPath() {
-    return window.location.pathname;
+  function currentWholePaperId() {
+    return wholePaperRoute.exec(window.location.pathname)?.[1];
   }
   function wholePaperQuestions() {
     return [ ...document.querySelectorAll(".questiono-item") ].filter((question => !question.parentElement?.closest(".questiono-item") && !1 !== question.checkVisibility?.()));
@@ -480,7 +480,7 @@
   async function displayRightAnswers() {
     const mode = runtime.answerMode, page = window.location.href, run = autoAnswerRun, isAutoRun = () => autoAnswerRun === run && run?.page === window.location.href;
     if (!mode || "fill" === mode && !isAutoRun()) return;
-    const card = hasAnswerCard(), questions = card ? [] : wholePaperQuestions(), examPaperId = card ? void 0 : examRoute.exec(currentPaperPath())?.[1];
+    const card = hasAnswerCard(), questions = card ? [] : wholePaperQuestions(), routePaperId = card ? void 0 : currentWholePaperId();
     if (!settings.token) return displayErrorNotification("请先登录", [ "登录后可使用答案功能" ]), 
     void setAnswerMode(null);
     let originalJsonCopy = null;
@@ -489,24 +489,24 @@
     } catch (e) {
       originalJsonCopy = null;
     }
-    const titleElement = document.querySelector(examPaperId ? ".common_look_title h6" : "div.top_title p") ?? document.querySelector("h6");
+    const titleElement = document.querySelector(routePaperId ? ".common_look_title h6" : "div.top_title p") ?? document.querySelector("h6");
     if (!titleElement) return console.error("无法获取试卷标题"), displayErrorNotification("无法获取试卷标题", [ "请进入试卷页面再进行答题" ]), 
     void setAnswerMode(null);
     const title = titleElement.textContent.trim(), cachedPaper = originalJsonCopy?.data;
-    "string" != typeof cachedPaper?.paperName || cachedPaper.paperName.trim() !== title || examPaperId && String(cachedPaper.id) !== examPaperId || (runtime.paperData = originalJsonCopy, 
+    "string" != typeof cachedPaper?.paperName || cachedPaper.paperName.trim() !== title || routePaperId && String(cachedPaper.id) !== routePaperId || (runtime.paperData = originalJsonCopy, 
     runtime.cachedPaperSubjectList = cachedPaper.paperSubjectList);
-    const paperId = examPaperId ?? runtime.paperData?.data?.id;
+    const paperId = routePaperId ?? runtime.paperData?.data?.id;
     if (null == paperId) return console.error("Invalid originalJson structure or missing id"), 
     displayErrorNotification("无法获取试卷ID", [ "不用担心，这可能是因为你刷新了页面，退出后重新进入答题即可" ]), void ("fill" === mode && setAnswerMode(null));
-    if (examPaperId && String(runtime.paperData?.data?.id) !== examPaperId || !checkRightAnswer(runtime.paperData)) {
+    if (routePaperId && String(runtime.paperData?.data?.id) !== routePaperId || !checkRightAnswer(runtime.paperData)) {
       const fetchedJson = await fetchOriginalJson(paperId);
       if (runtime.answerMode !== mode || window.location.href !== page || "fill" === mode && !isAutoRun()) return;
-      if (!checkRightAnswer(fetchedJson) || examPaperId && String(fetchedJson.data.id) !== examPaperId) return displayErrorNotification("很抱歉", [ "暂时没有答案" ]), 
+      if (!checkRightAnswer(fetchedJson) || routePaperId && String(fetchedJson.data.id) !== routePaperId) return displayErrorNotification("很抱歉", [ "暂时没有答案" ]), 
       void ("fill" === mode && setAnswerMode(null));
       runtime.paperData = fetchedJson, runtime.cachedPaperSubjectList = fetchedJson.data.paperSubjectList, 
       localStorage.setItem("originalJsonCopy", JSON.stringify(runtime.paperData));
     }
-    const subjects = examPaperId ? runtime.paperData.data.paperSubjectList : runtime.cachedPaperSubjectList;
+    const subjects = routePaperId ? runtime.paperData.data.paperSubjectList : runtime.cachedPaperSubjectList;
     if (!Array.isArray(subjects)) return displayErrorNotification("无法获取题目数据", [ "退出后重新进入答题即可" ]), 
     void ("fill" === mode && setAnswerMode(null));
     const matchSubject = createSubjectMatcher(subjects);
@@ -701,7 +701,7 @@
   }
   function blankAnswerBoxes(question) {
     const cardBoxes = questionElements(question, ".blanks_box");
-    return cardBoxes.length || !question.matches(".questiono-item, .questiono-main") ? cardBoxes : questionElements(question, examBlankInput).map((input => input.parentElement));
+    return cardBoxes.length || !question.matches(".questiono-item, .questiono-main") ? cardBoxes : questionElements(question, paperBlankInput).map((input => input.parentElement));
   }
   function renderMatchedAnswers(question, subject, isCurrent, childFallback) {
     for (const [element, record] of matchedQuestions(question, subject, childFallback)) if (element.isConnected && record.rightAnswer && isCurrent()) if (7 === Number(record.subjectType)) {
@@ -805,7 +805,7 @@
     return Boolean(question && !1 !== question.checkVisibility?.() && document.querySelector(".index_box"));
   }
   function canAutoAnswer() {
-    return hasAnswerCard() || examRoute.test(currentPaperPath()) && wholePaperQuestions().some((question => question.querySelector(`.common_test_option input:is([type="radio"], [type="checkbox"]):enabled, ${examBlankInput}:enabled:not([readonly])`)));
+    return hasAnswerCard() || Boolean(currentWholePaperId()) && wholePaperQuestions().some((question => question.querySelector(`.common_test_option input:is([type="radio"], [type="checkbox"]):enabled, ${paperBlankInput}:enabled:not([readonly])`)));
   }
   async function refreshAnswersForNewPage() {
     if ("fill" === runtime.answerMode) return void (autoAnswerRun?.page !== window.location.href && setAnswerMode(null));

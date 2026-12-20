@@ -144,7 +144,7 @@ test('答题卡与整页试卷使用同样的选择题答案便签', async t => 
     await toggleAnswers();
 });
 
-function makeExam(t) {
+function makeWholePaper(t, kind = 'exam') {
     const title = text => `<div class="el-col questiono-header"><b class="fl">1.</b>
         <div class="fl"><h6><span class="processing_img">${text}</span> <a>下载附件</a></h6></div></div>`;
     const options = (name, type, values) => values.map(([value, text]) =>
@@ -153,7 +153,8 @@ function makeExam(t) {
     const item = (id, stem, body) => `<div id="${id}" class="questiono-item el-col">${title(stem)}
         <div class="el-col">${body}</div></div>`;
     const area = content => `<div class="questiono-main questiono-student">${content}</div>`;
-    const path = '/ucenter/student/course/study/course/exam/do/exam-fixture';
+    const id = `${kind}-fixture`;
+    const path = `/ucenter/student/course/study/course/${kind}/do/${id}`;
     const document = makeDocument(t, `<div class="common_look_title"><h6>本地整页试卷</h6></div>
         <form class="common-question">
             ${item('single', '单选题干', area(options('single', 'radio', [['A', '第一项'], ['B', '第二项']])))}
@@ -175,7 +176,7 @@ function makeExam(t) {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: window.localStorage });
     settings.token = 'fixture';
     settings.autoAnswerInterval = 0.18;
-    const paper = { data: { id: 'exam-fixture', paperName: '本地整页试卷', paperSubjectList: [
+    const paper = { data: { id, paperName: '本地整页试卷', paperSubjectList: [
         { subjectName: '单选题干', subjectType: 1, rightAnswer: 'B',
             subjectOptions: [{ optionContent: '第一项' }, { optionContent: '第二项' }] },
         { subjectName: '多选题干', subjectType: 2, rightAnswer: 'A,C' },
@@ -196,7 +197,7 @@ function makeExam(t) {
 }
 
 test('整页试卷便签插在选项和填空输入框之后，显示答案不改变作答', async t => {
-    const { document, checked, scrolls } = makeExam(t);
+    const { document, checked, scrolls } = makeWholePaper(t);
     assert.equal(canAutoAnswer(), true);
     await toggleAnswers();
     const singleNote = document.querySelector('#single .questiono-main > .common_test_option + .ze-answer-note');
@@ -215,7 +216,7 @@ test('整页试卷便签插在选项和填空输入框之后，显示答案不�
 });
 
 test('整页自动答题按题序滚动和填写、显示进度，并保留手填答案', async t => {
-    const { document, checked, scrolls, submissions } = makeExam(t);
+    const { document, checked, scrolls, submissions } = makeWholePaper(t);
     const running = toggleAnswers('fill');
     await wait(40);
     const firstStep = {
@@ -237,7 +238,7 @@ test('整页自动答题按题序滚动和填写、显示进度，并保留手�
 });
 
 test('整页自动答题在等待期间可停止，试卷只读时隐藏入口', { timeout: 2000 }, async t => {
-    const { document, window, checked, scrolls } = makeExam(t);
+    const { document, window, checked, scrolls } = makeWholePaper(t);
     window.matchMedia = query => ({ matches: query === '(prefers-reduced-motion: reduce)' });
     settings.autoAnswerInterval = 60;
     const running = toggleAnswers('fill');
@@ -252,7 +253,7 @@ test('整页自动答题在等待期间可停止，试卷只读时隐藏入口',
 });
 
 test('整页试卷不使用同名但编号不同的缓存答案', async t => {
-    const { document, window, paper } = makeExam(t);
+    const { document, window, paper } = makeWholePaper(t);
     const stale = { data: { ...paper.data, id: 'different-paper' } };
     stale.data.paperSubjectList = [{ subjectName: '单选题干', subjectType: 1, rightAnswer: 'A' }];
     window.localStorage.setItem('originalJsonCopy', JSON.stringify(stale));
@@ -265,6 +266,39 @@ test('整页试卷不使用同名但编号不同的缓存答案', async t => {
     assert.equal(fetch.mock.callCount(), 1);
     assert.equal(document.querySelector('#single .ze-answer-note-chip').textContent, 'B');
     await toggleAnswers();
+});
+
+test('整页作业按当前编号匹配，保留手填内容且不提交', async t => {
+    const { document, window, paper, checked, submissions } = makeWholePaper(t, 'homework');
+    const stale = { data: { ...paper.data, id: 'previous-homework', paperSubjectList: [
+        { subjectName: '单选题干', subjectType: 1, rightAnswer: 'A' }
+    ] } };
+    window.localStorage.setItem('originalJsonCopy', JSON.stringify(stale));
+    runtime.paperData = stale;
+    runtime.cachedPaperSubjectList = stale.data.paperSubjectList;
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(paper));
+    assert.equal(canAutoAnswer(), true);
+    await toggleAnswers('fill');
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(new URL(fetch.mock.calls[0].arguments[0]).searchParams.get('id'), paper.data.id);
+    assert.deepEqual(checked('single'), ['B']);
+    assert.deepEqual(checked('multi'), ['A', 'C']);
+    assert.deepEqual(checked('manual'), ['B']);
+    assert.deepEqual([...document.querySelectorAll('#blank input')].map(input => input.value), ['填空答案', '已手填']);
+    assert.equal(submissions(), 0);
+});
+
+test('整页作业仅在作答页存在可编辑题目时显示入口', t => {
+    const { document, window } = makeWholePaper(t, 'homework');
+    const path = window.location.pathname;
+    window.history.replaceState({}, '', path.replace('/do/', '/review/'));
+    assert.equal(canAutoAnswer(), false);
+    window.history.replaceState({}, '', path + '/?from=course');
+    const fields = document.querySelectorAll('#blank input');
+    document.querySelectorAll('.common_test_option input').forEach(input => { input.disabled = true; });
+    assert.equal(canAutoAnswer(), true);
+    fields.forEach(input => { input.readOnly = true; });
+    assert.equal(canAutoAnswer(), false);
 });
 
 test('答题间隔默认 3 秒、持久化小数，并可在等待期间立即停止', { timeout: 2000 }, async t => {

@@ -10,9 +10,9 @@ import { createLinkIcon } from '../../assets/linkIcons.js';
 import { createSubjectMatcher, questionElements, questionIdentity } from './match.js';
 
 const answerNoteSelector = '.ze-answer-note, .ze-blank-answer-summary, .ze-tiku-credit.modified';
-const examRoute = /\/exam\/do\/([^/]+)\/?$/;
-const examChoiceInput = '.common_test_option input:is([type="radio"], [type="checkbox"]):enabled';
-const examBlankInput = '.el-input > input.el-input__inner:is([type="text"], :not([type]))';
+const wholePaperRoute = /\/(?:exam|homework)\/do\/([^/]+)\/?$/;
+const paperChoiceInput = '.common_test_option input:is([type="radio"], [type="checkbox"]):enabled';
+const paperBlankInput = '.el-input > input.el-input__inner:is([type="text"], :not([type]))';
 
 let matchCurrentQuestion;
 let navigationTimer;
@@ -23,8 +23,8 @@ function selectedCardNumber() {
     return document.querySelector('.index_box .show_select')?.textContent.trim();
 }
 
-function currentPaperPath() {
-    return window.location.pathname;
+function currentWholePaperId() {
+    return wholePaperRoute.exec(window.location.pathname)?.[1];
 }
 
 function wholePaperQuestions() {
@@ -99,7 +99,7 @@ export async function displayRightAnswers() {
         if (!mode || (mode === 'fill' && !isAutoRun())) return;
         const card = hasAnswerCard();
         const questions = card ? [] : wholePaperQuestions();
-        const examPaperId = card ? undefined : examRoute.exec(currentPaperPath())?.[1];
+        const routePaperId = card ? undefined : currentWholePaperId();
 
         const token = settings.token
         if (!token) {
@@ -113,7 +113,7 @@ export async function displayRightAnswers() {
         } catch (e) {
             originalJsonCopy = null;
         }
-        const titleElement = document.querySelector(examPaperId ? '.common_look_title h6' : 'div.top_title p')
+        const titleElement = document.querySelector(routePaperId ? '.common_look_title h6' : 'div.top_title p')
             ?? document.querySelector('h6');
         if (!titleElement) {
             console.error('无法获取试卷标题');
@@ -124,12 +124,12 @@ export async function displayRightAnswers() {
         const title = titleElement.textContent.trim();
         const cachedPaper = originalJsonCopy?.data;
         if (typeof cachedPaper?.paperName === 'string' && cachedPaper.paperName.trim() === title
-            && (!examPaperId || String(cachedPaper.id) === examPaperId)) {
+            && (!routePaperId || String(cachedPaper.id) === routePaperId)) {
             runtime.paperData = originalJsonCopy;
             runtime.cachedPaperSubjectList = cachedPaper.paperSubjectList;
         }
 
-        const paperId = examPaperId ?? runtime.paperData?.data?.id;
+        const paperId = routePaperId ?? runtime.paperData?.data?.id;
         if (paperId == null) {
             console.error('Invalid originalJson structure or missing id');
             displayErrorNotification('无法获取试卷ID', ['不用担心，这可能是因为你刷新了页面，退出后重新进入答题即可']);
@@ -137,10 +137,10 @@ export async function displayRightAnswers() {
             return;
         }
 
-        if ((examPaperId && String(runtime.paperData?.data?.id) !== examPaperId) || !checkRightAnswer(runtime.paperData)) {
+        if ((routePaperId && String(runtime.paperData?.data?.id) !== routePaperId) || !checkRightAnswer(runtime.paperData)) {
             const fetchedJson = await fetchOriginalJson(paperId);
             if (runtime.answerMode !== mode || window.location.href !== page || (mode === 'fill' && !isAutoRun())) return;
-            if (!checkRightAnswer(fetchedJson) || (examPaperId && String(fetchedJson.data.id) !== examPaperId)) {
+            if (!checkRightAnswer(fetchedJson) || (routePaperId && String(fetchedJson.data.id) !== routePaperId)) {
                 displayErrorNotification('很抱歉', ['暂时没有答案']);
                 if (mode === 'fill') setAnswerMode(null);
                 return;
@@ -150,7 +150,7 @@ export async function displayRightAnswers() {
             localStorage.setItem('originalJsonCopy', JSON.stringify(runtime.paperData));
         }
 
-        const subjects = examPaperId ? runtime.paperData.data.paperSubjectList : runtime.cachedPaperSubjectList;
+        const subjects = routePaperId ? runtime.paperData.data.paperSubjectList : runtime.cachedPaperSubjectList;
         if (!Array.isArray(subjects)) {
             displayErrorNotification('无法获取题目数据', ['退出后重新进入答题即可']);
             if (mode === 'fill') setAnswerMode(null);
@@ -351,7 +351,7 @@ function renderBlankHints(question, boxes, answers) {
 function blankAnswerBoxes(question) {
     const cardBoxes = questionElements(question, '.blanks_box');
     if (cardBoxes.length || !question.matches('.questiono-item, .questiono-main')) return cardBoxes;
-    return questionElements(question, examBlankInput).map(input => input.parentElement);
+    return questionElements(question, paperBlankInput).map(input => input.parentElement);
 }
 
 async function fillMatchedQuestion(question, subject, isCurrent, childFallback) {
@@ -516,8 +516,8 @@ export function hasAnswerCard() {
 }
 
 export function canAutoAnswer() {
-    return hasAnswerCard() || (examRoute.test(currentPaperPath()) && wholePaperQuestions().some(question =>
-        question.querySelector(`${examChoiceInput}, ${examBlankInput}:enabled:not([readonly])`)));
+    return hasAnswerCard() || (Boolean(currentWholePaperId()) && wholePaperQuestions().some(question =>
+        question.querySelector(`${paperChoiceInput}, ${paperBlankInput}:enabled:not([readonly])`)));
 }
 
 export async function refreshAnswersForNewPage() {
