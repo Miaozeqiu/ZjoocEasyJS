@@ -1,4 +1,4 @@
-export const CAPTCHA_ENDPOINT = 'https://app.zaizhexue.top/recognize_captcha';
+export const CAPTCHA_ENDPOINT = 'https://backend.zerrorai.com/ocr';
 
 export function normalizeCaptcha(text) {
     const code = String(text || '').replace(/\s/g, '');

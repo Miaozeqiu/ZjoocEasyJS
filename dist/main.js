@@ -1965,7 +1965,7 @@
     const code = String(text || "").replace(/\s/g, "");
     return /^[a-z\d]{5}$/i.test(code) ? code : "";
   }
-  function createCaptchaRecognizer({endpoint: endpoint = "https://app.zaizhexue.top/recognize_captcha", fetch: send = globalThis.fetch} = {}) {
+  function createCaptchaRecognizer({endpoint: endpoint = "https://backend.zerrorai.com/ocr", fetch: send = globalThis.fetch} = {}) {
     let disposed = !1;
     const controllers = new Set;
     return {
